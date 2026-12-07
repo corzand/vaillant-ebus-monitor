@@ -1,0 +1,29 @@
+{
+  "name": "pdc-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Monitoring of a Vaillant aroTHERM heat pump via ebusd (read-only)",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "dev": "npm run build:web && node --disable-warning=ExperimentalWarning dev/run.ts",
+    "snapshot": "node --disable-warning=ExperimentalWarning src/snapshot.ts",
+    "report:rebuild": "node --disable-warning=ExperimentalWarning src/report/rebuild.ts",
+    "weather:backfill":"node --disable-warning=ExperimentalWarning src/weather/backfill.ts",
+    "inventory": "node --disable-warning=ExperimentalWarning src/inventory.ts",
+    "rs485:analyze": "node --disable-warning=ExperimentalWarning tools/rs485/analyze.ts",
+    "build:web": "esbuild web/src/main.ts --bundle --minify --format=esm --target=es2020 --outdir=web/dist --entry-names=app --log-level=warning && node -e \"require('node:fs').copyFileSync('web/index.html','web/dist/index.html')\"",
+    "typecheck": "tsc && tsc -p web",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/**/*.test.ts\"",
+    "test:coverage": "node --disable-warning=ExperimentalWarning --test --experimental-test-coverage \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "uplot": "^1.6.32"
+  }
+}

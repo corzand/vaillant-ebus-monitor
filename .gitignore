@@ -1,0 +1,24 @@
+# Credentials: never commit
+pi-password.txt
+ap-password.txt
+*.password.txt
+.env
+.env.*
+!.env.example
+
+# Runtime data
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Tooling
+node_modules/
+coverage/
+web/dist/
+
+# Passive RS485 captures (tools/rs485/capture.ps1)
+rs485-capture-*/
+dashboard-password.txt
+cloudflare-api-token.txt
+cloudflare-access-token.txt

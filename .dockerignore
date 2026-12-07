@@ -1,0 +1,16 @@
+.git
+.github
+node_modules
+data
+web/dist
+coverage
+test
+dev
+docs
+deploy
+*.db
+*.db-*
+*password*.txt
+.env
+.env.*
+setup-ebus.sh

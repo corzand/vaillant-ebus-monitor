@@ -1,0 +1,434 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --text: #1c2430;
+  --muted: #5d6878;
+  --border: #dde2e8;
+  --accent: #1f6feb;
+  --ok: #1a7f37;
+  --warn: #b35900;
+  --bad: #c62828;
+  --flow: #d9480f;
+  --return: #1971c2;
+  --corrected: #862e9c;
+  --setpoint: #868e96;
+  --outdoor: #2b8a3e;
+  --electric: #e8590c;
+  --thermal: #c2255c;
+  --modulation: #5c7cfa;
+  --change: #868e96;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11151b;
+    --surface: #1a2029;
+    --text: #e6e9ee;
+    --muted: #9aa5b4;
+    --border: #2c3542;
+    --accent: #58a6ff;
+    --ok: #3fb950;
+    --warn: #f0883e;
+    --bad: #ff6b6b;
+    --flow: #ff8a4c;
+    --return: #4dabf7;
+    --corrected: #cc5de8;
+    --setpoint: #adb5bd;
+    --outdoor: #69db7c;
+    --electric: #ffa94d;
+    --thermal: #f783ac;
+    --modulation: #91a7ff;
+    --change: #adb5bd;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+header,
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+
+header {
+  padding-top: 16px;
+}
+
+h1 {
+  font-size: 1.35rem;
+  margin: 0;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin: 0 0 12px;
+}
+
+h3 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 16px 0 4px;
+}
+
+section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  margin: 16px 0;
+}
+
+.status {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.status .bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.status .warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.card .label {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.card .value {
+  font-size: 1.4rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.card .sub {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.card.on .value {
+  color: var(--ok);
+}
+
+.today {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.today .card .value {
+  font-size: 2rem;
+}
+
+.today .card.electric .value {
+  color: var(--electric);
+}
+
+.today .card.thermal .value {
+  color: var(--thermal);
+}
+
+.totals {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+.totals .card.electric .value {
+  color: var(--electric);
+}
+
+.totals .card.thermal .value {
+  color: var(--thermal);
+}
+
+.params {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 16px;
+  margin: 12px 0 0;
+  font-size: 0.9rem;
+}
+
+.params div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px dashed var(--border);
+  padding: 2px 0;
+}
+
+.params dt {
+  color: var(--muted);
+}
+
+.params dd {
+  margin: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The one period of charts, days and events: stays on screen while scrolling through them. */
+.period {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 16px 0;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.12);
+}
+
+/* On a phone the bar wraps to four rows: kept in place, not over a fifth of the screen. */
+@media (max-width: 640px) {
+  .period {
+    position: static;
+  }
+}
+
+.period-title {
+  font-weight: 650;
+}
+
+.presets,
+.span-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.presets {
+  gap: 4px;
+}
+
+.span-fields label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.span-fields input {
+  font: inherit;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.period .back {
+  margin-left: 4px;
+  min-width: 2.4em;
+}
+
+.period-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--bad);
+  font-size: 0.85rem;
+}
+
+button {
+  font: inherit;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button[aria-pressed='true'],
+.note-form button {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin: 4px 0 0;
+}
+
+.chart {
+  width: 100%;
+  min-height: 220px;
+}
+
+.chart .u-over {
+  cursor: crosshair;
+}
+
+/*
+ * Drag to zoom: uPlot's band (7% black) is next to invisible, in dark mode entirely. An accent band
+ * with edges, on all charts at once (they are synced). Inset shadows, not borders: a hidden band
+ * has zero width and must leave no line behind.
+ */
+.u-select {
+  background: rgb(31 111 235 / 0.18);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow:
+    inset 2px 0 var(--accent),
+    inset -2px 0 var(--accent);
+}
+
+.select-label {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--bg); /* white on the light accent of the dark theme reads poorly */
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.select-label:empty {
+  display: none;
+}
+
+.chart .empty {
+  color: var(--muted);
+  padding: 24px 0;
+  text-align: center;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  text-align: right;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+th:first-child,
+td:first-child {
+  text-align: left;
+}
+
+th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+tr.reference td {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.note-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.note-form input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.events li {
+  display: grid;
+  /* minmax(0, …) and overflow-wrap: a long word (a hash, a link in a note) wraps instead of widening the page. */
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+}
+
+.events time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.events .kind-bus_down,
+.events .kind-anomaly {
+  color: var(--bad);
+}
+
+.empty-note {
+  color: var(--muted);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* uPlot legend and axes follow the theme */
+.u-legend {
+  font-size: 0.8rem;
+  color: var(--text);
+}

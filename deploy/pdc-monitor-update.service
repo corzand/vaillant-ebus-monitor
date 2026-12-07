@@ -1,0 +1,10 @@
+[Unit]
+Description=pdc-monitor: deploy the latest image if it changed
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/pdc-monitor
+ExecStart=/home/pi/pdc-monitor/update.sh

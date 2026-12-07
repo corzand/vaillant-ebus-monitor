@@ -1,0 +1,68 @@
+import { DatabaseSync } from 'node:sqlite';
+import { METRIC_KEY_PATTERN } from '../catalog/types.ts';
+
+/**
+ * SQLite through Node's built-in `node:sqlite` (no native dependency to build for arm64).
+ * The module is still flagged experimental in Node 24: everything that touches it lives in `src/store/`,
+ * so switching to `better-sqlite3` would only change this folder.
+ */
+export type Db = DatabaseSync;
+
+/** Tables holding one column per metric of a group. */
+export type WideTable = 'process' | 'counters';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS process (ts INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS counters (ts INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS hourly (
+  metric TEXT NOT NULL, hour INTEGER NOT NULL,
+  avg REAL NOT NULL, min REAL NOT NULL, max REAL NOT NULL, count INTEGER NOT NULL,
+  PRIMARY KEY (metric, hour)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  ts_end INTEGER,
+  data TEXT
+);
+CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
+CREATE INDEX IF NOT EXISTS events_kind_ts ON events (kind, ts);
+CREATE TABLE IF NOT EXISTS daily_reports (date TEXT PRIMARY KEY, data TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS weather (ts INTEGER PRIMARY KEY, temp REAL NOT NULL);
+`;
+// hour_totals (sums of each hour for the period totals) is created and versioned by src/report/period.ts.
+
+export function openDb(path: string): Db {
+  const db = new DatabaseSync(path);
+  // WAL + NORMAL: crash-safe, few fsyncs (microSD wear). busy_timeout covers the Litestream reader.
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+  db.exec(SCHEMA);
+  return db;
+}
+
+/** Adds the missing metric columns (additive only: columns of removed metrics are kept, just no longer written). */
+export function syncColumns(db: Db, table: WideTable, keys: readonly string[]): string[] {
+  const existing = new Set((db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+  const added: string[] = [];
+  for (const key of keys) {
+    if (!METRIC_KEY_PATTERN.test(key)) throw new Error(`Unsafe column name: ${key}`);
+    if (existing.has(key)) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN "${key}" REAL`);
+    added.push(key);
+  }
+  return added;
+}
+
+export function transaction<T>(db: Db, fn: () => T): T {
+  db.exec('BEGIN');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}

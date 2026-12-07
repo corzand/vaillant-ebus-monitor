@@ -1,0 +1,111 @@
+import type { MailConfig } from './notify/notifier.ts';
+import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
+
+export interface Config {
+  /** ebusd HTTP API, e.g. http://ebusd:8080 inside the Docker network. */
+  ebusdUrl: string;
+  ebusdTimeoutMs: number;
+  dbPath: string;
+  /** How often buffered readings are written to SQLite. */
+  flushIntervalSec: number;
+  processIntervalSec: number;
+  counterIntervalSec: number;
+  /** Marker file that exists when the system clock is synchronised; unset = assume synchronised. */
+  timeSyncFile: string | undefined;
+  /** Readings kept in memory while the clock is not synchronised. */
+  maxPendingSec: number;
+  /** Consecutive failed rounds before the bus is considered down. */
+  busDownThreshold: number;
+  /** Wait before reading again the messages of a device that did not answer (the HMU goes deaf for up to ~19 s). */
+  busRetryDelaySec: number;
+  httpPort: number;
+  /** Minute readings older than this are deleted (aggregates and events are kept). */
+  rawRetentionDays: number;
+  weatherLocation: Location;
+  /** Unset = notifications only in the log. */
+  mail: MailConfig | undefined;
+  healthcheckSystemUrl: string | undefined;
+  healthcheckBusUrl: string | undefined;
+  /**
+   * Setting the VRC 700 clock after a power cut (src/control/clock-sync.ts), one of the two bus writes.
+   * Off unless CLOCK_SYNC=on. ebusctl runs on the ebusd host, port 8888.
+   */
+  clockSync: { enabled: boolean; ebusctlHost: string; ebusctlPort: number };
+  /** The restart test of the phase 3 plan (src/control/restart-test.ts), the second bus write. Off unless RESTART_TEST=on. */
+  restartTest: { enabled: boolean };
+  /** The 4-day room-modulation test (src/control/modulation-test.ts), the third bus write. Off unless MODULATION_TEST=on. */
+  modulationTest: { enabled: boolean };
+  /** Login asked through the Cloudflare tunnel; unset = remote access refused. */
+  remoteAuth: { user: string; password: string } | undefined;
+  /** Cloudflare Access in front of the tunnel: team domain and the dashboard application's AUD tag. */
+  access: { teamDomain: string; aud: string } | undefined;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  return {
+    ebusdUrl: env['EBUSD_URL'] ?? 'http://localhost:8080',
+    ebusdTimeoutMs: int(env, 'EBUSD_TIMEOUT_MS', 10_000),
+    dbPath: env['DB_PATH'] ?? './data/pdc-monitor.db',
+    flushIntervalSec: int(env, 'FLUSH_INTERVAL_SEC', 300),
+    processIntervalSec: int(env, 'PROCESS_INTERVAL_SEC', 60),
+    counterIntervalSec: int(env, 'COUNTER_INTERVAL_SEC', 900),
+    timeSyncFile: env['TIME_SYNC_FILE'] || undefined,
+    maxPendingSec: int(env, 'MAX_PENDING_SEC', 24 * 3600),
+    busDownThreshold: int(env, 'BUS_DOWN_THRESHOLD', 3),
+    busRetryDelaySec: int(env, 'BUS_RETRY_DELAY_SEC', 20),
+    httpPort: int(env, 'HTTP_PORT', 3000),
+    rawRetentionDays: int(env, 'RAW_RETENTION_DAYS', 395),
+    weatherLocation: {
+      latitude: float(env, 'WEATHER_LATITUDE', DEFAULT_LOCATION.latitude),
+      longitude: float(env, 'WEATHER_LONGITUDE', DEFAULT_LOCATION.longitude),
+    },
+    mail: mailConfig(env),
+    healthcheckSystemUrl: env['HEALTHCHECK_SYSTEM_URL'] || undefined,
+    healthcheckBusUrl: env['HEALTHCHECK_BUS_URL'] || undefined,
+    remoteAuth: remoteAuth(env),
+    access: env['ACCESS_TEAM_DOMAIN'] && env['ACCESS_AUD'] ? { teamDomain: env['ACCESS_TEAM_DOMAIN'], aud: env['ACCESS_AUD'] } : undefined,
+    clockSync: {
+      enabled: env['CLOCK_SYNC'] === 'on',
+      ebusctlHost: env['EBUSCTL_HOST'] || new URL(env['EBUSD_URL'] ?? 'http://localhost:8080').hostname,
+      ebusctlPort: int(env, 'EBUSCTL_PORT', 8888),
+    },
+    restartTest: { enabled: env['RESTART_TEST'] === 'on' },
+    modulationTest: { enabled: env['MODULATION_TEST'] === 'on' },
+  };
+}
+
+function remoteAuth(env: NodeJS.ProcessEnv): Config['remoteAuth'] {
+  const password = env['DASHBOARD_PASSWORD'];
+  if (!password) return undefined;
+  if (password.length < 16) throw new Error('DASHBOARD_PASSWORD must be at least 16 characters');
+  return { user: env['DASHBOARD_USER'] || 'pdc', password };
+}
+
+function mailConfig(env: NodeJS.ProcessEnv): MailConfig | undefined {
+  const apiKey = env['RESEND_API_KEY'];
+  if (!apiKey) return undefined;
+  const to = env['MAIL_TO'];
+  if (!to) throw new Error('MAIL_TO is required when RESEND_API_KEY is set');
+  return {
+    apiKey,
+    from: env['MAIL_FROM'] || 'Pompa di calore <onboarding@resend.dev>',
+    to,
+    apiUrl: env['RESEND_API_URL'] || 'https://api.resend.com/emails',
+  };
+}
+
+function int(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer, got "${raw}"`);
+  return value;
+}
+
+function float(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) throw new Error(`${name} must be a number, got "${raw}"`);
+  return value;
+}

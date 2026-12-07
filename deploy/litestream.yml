@@ -1,0 +1,15 @@
+# Litestream: continuous replica of the SQLite database to an S3-compatible bucket (Backblaze B2).
+# Values come from ~/pdc-monitor/.env (LITESTREAM_* variables).
+dbs:
+  - path: /data/pdc-monitor.db
+    replicas:
+      - type: s3
+        bucket: ${LITESTREAM_BUCKET}
+        path: pdc-monitor
+        endpoint: ${LITESTREAM_ENDPOINT}
+        region: ${LITESTREAM_REGION}
+        # The app writes in batches every 5 minutes: shipping once a minute is enough
+        # and keeps the number of B2 operations low.
+        sync-interval: 1m
+        snapshot-interval: 24h
+        retention: 720h

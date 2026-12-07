@@ -1,0 +1,4 @@
+# Always LF: scripts and configs run on the Raspberry Pi
+* text=auto eol=lf
+*.png binary
+*.jpg binary

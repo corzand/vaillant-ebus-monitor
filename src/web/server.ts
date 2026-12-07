@@ -1,0 +1,245 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { extname, join, normalize, resolve } from 'node:path';
+import type { Acquisition } from '../acquisition/acquisition.ts';
+import type { TimeKeeper } from '../acquisition/time-keeper.ts';
+import type { UnixSeconds } from '../analytics/types.ts';
+import { metricsOf, type Catalog } from '../catalog/types.ts';
+import type { Logger } from '../log.ts';
+import { buildPeriodSummary } from '../report/period.ts';
+import { buildToday } from '../report/today.ts';
+import type { Db } from '../store/db.ts';
+import { insertEvent, latestRow, listDailyReports, listEvents, seriesHourly, seriesRaw, type Series } from '../store/queries.ts';
+import type { Store } from '../store/store.ts';
+import { accessToken } from './access-jwt.ts';
+
+export interface WebDeps {
+  db: Db;
+  store: Store;
+  acquisition: Acquisition;
+  catalog: Catalog;
+  timeKeeper: TimeKeeper;
+  /** Folder with the built dashboard (`web/dist`). */
+  staticDir: string;
+  log: Logger;
+  /**
+   * Credentials asked to requests arriving through the Cloudflare tunnel (they carry `cf-connecting-ip`).
+   * Unset = remote requests are refused. Requests from the home network are not affected.
+   */
+  remoteAuth?: { user: string; password: string };
+  /**
+   * Cloudflare Access: a remote request with a valid Access token is let through (no password).
+   * Unset = only `remoteAuth` applies.
+   */
+  access?: { verify(token: string): Promise<string | null> };
+}
+
+/** Above this span, series come from the hourly aggregates (keeps charts fast on the phone and the Pi). */
+export const RAW_SERIES_MAX_SEC = 2 * 24 * 3600;
+const MAX_SPAN_SEC = 400 * 24 * 3600;
+const MAX_NOTE_LENGTH = 1000;
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const CONTENT_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+};
+
+/**
+ * Dashboard and JSON API. Everything is read-only except `POST /api/notes`,
+ * which only writes a note into the app's own database (never to the bus).
+ */
+export function createWebServer(deps: WebDeps): Server {
+  const processKeys = new Set(metricsOf(deps.catalog, 'process').map(([k]) => k));
+
+  const routes: Record<string, (req: IncomingMessage, url: URL) => Promise<unknown> | unknown> = {
+    'GET /health': () => deps.acquisition.health(),
+    // Liveness only (process up, database writable), independent of the bus: used by Docker and
+    // by the deploy rollback, which must not undo a release just because the bus is down.
+    'GET /health/live': () => ({ ok: deps.acquisition.health().lastFlushError === null, version: process.env['APP_VERSION'] ?? 'dev' }),
+    'GET /api/catalog': () =>
+      Object.fromEntries(Object.entries(deps.catalog).map(([k, d]) => [k, { group: d.group, label: d.label, unit: d.unit, verified: d.verified }])),
+    'GET /api/now': () => now(deps),
+    'GET /api/today': () => {
+      const current = deps.timeKeeper.toUnix(deps.timeKeeper.stamp());
+      if (current === null) throw new HttpError(503, 'Ora del sistema non ancora sincronizzata');
+      return buildToday(deps.db, deps.store.pendingRows('process'), current);
+    },
+    'GET /api/series': (_req, url) => series(deps, processKeys, url),
+    // Totals of the dashboard period: counter, yield, estimated COP, compressor, cycles, flow, weather.
+    'GET /api/summary': (_req, url) => {
+      const current = deps.timeKeeper.toUnix(deps.timeKeeper.stamp());
+      if (current === null) throw new HttpError(503, 'Ora del sistema non ancora sincronizzata');
+      const { from, to } = span(url, 24 * 3600);
+      return buildPeriodSummary(deps.db, deps.store.pendingRows('process'), from, to, current);
+    },
+    'GET /api/events': (_req, url) => {
+      const { from, to } = span(url, 30 * 24 * 3600);
+      const kinds = url.searchParams.get('kinds')?.split(',').filter(Boolean);
+      return listEvents(deps.db, from, to, kinds);
+    },
+    'GET /api/daily': (_req, url) => listDailyReports(deps.db, url.searchParams.get('from') ?? '0000-00-00', url.searchParams.get('to') ?? '9999-99-99'),
+    'POST /api/notes': async (req) => addNote(deps, await readJson(req)),
+  };
+
+  return createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (isRemote(req) && !(await accessAllowed(req, deps.access)) && !remoteAllowed(req, deps.remoteAuth)) {
+      res.writeHead(deps.remoteAuth ? 401 : 403, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        ...(deps.remoteAuth ? { 'WWW-Authenticate': 'Basic realm="Pompa di calore", charset="UTF-8"' } : {}),
+      });
+      res.end(deps.remoteAuth ? 'Accesso riservato' : 'Accesso remoto non configurato');
+      return;
+    }
+    const route = routes[`${req.method} ${url.pathname}`];
+    try {
+      if (route) {
+        const body = await route(req, url);
+        const status = url.pathname.startsWith('/health') && !(body as { ok: boolean }).ok ? 503 : 200;
+        sendJson(res, status, body);
+      } else if (req.method === 'GET') {
+        serveStatic(deps.staticDir, url.pathname, res);
+      } else {
+        throw new HttpError(405, 'Metodo non consentito');
+      }
+    } catch (err) {
+      const status = err instanceof HttpError ? err.status : 500;
+      if (status === 500) deps.log('error', 'HTTP request failed', { path: url.pathname, error: (err as Error).message });
+      sendJson(res, status, { error: (err as Error).message });
+    }
+  });
+}
+
+/**
+ * Cloudflare adds `cf-connecting-ip` to every request coming through the tunnel, and a client cannot
+ * remove it. Faking it from the home network only makes the server ask for the password.
+ */
+function isRemote(req: IncomingMessage): boolean {
+  return req.headers['cf-connecting-ip'] !== undefined;
+}
+
+async function accessAllowed(req: IncomingMessage, access: WebDeps['access']): Promise<boolean> {
+  const token = access ? accessToken(req.headers) : undefined;
+  return token !== undefined && (await access!.verify(token)) !== null;
+}
+
+function remoteAllowed(req: IncomingMessage, auth: WebDeps['remoteAuth']): boolean {
+  if (!auth) return false;
+  const header = req.headers.authorization ?? '';
+  if (!header.startsWith('Basic ')) return false;
+  const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
+  const sep = decoded.indexOf(':');
+  if (sep < 0) return false;
+  return sameSecret(decoded.slice(0, sep), auth.user) && sameSecret(decoded.slice(sep + 1), auth.password);
+}
+
+/** Constant-time comparison (of fixed-length hashes, so lengths do not leak either). */
+function sameSecret(given: string, expected: string): boolean {
+  const hash = (s: string) => createHash('sha256').update(s).digest();
+  return timingSafeEqual(hash(given), hash(expected));
+}
+
+function now(deps: WebDeps) {
+  const process = deps.acquisition.latest('process');
+  const counter = latestRow(deps.db, 'counters');
+  return {
+    health: deps.acquisition.health(),
+    process: process ? { ts: deps.timeKeeper.toUnix(process.stamp), values: process.values } : null,
+    parameters: Object.fromEntries(deps.store.currentParameters()),
+    counters: counter,
+  };
+}
+
+function series(deps: WebDeps, processKeys: Set<string>, url: URL): Series & { resolution: 'raw' | 'hour' } {
+  const cols = (url.searchParams.get('cols') ?? '').split(',').filter(Boolean);
+  if (cols.length === 0) throw new HttpError(400, 'Parametro cols mancante');
+  const unknown = cols.filter((c) => !processKeys.has(c));
+  if (unknown.length > 0) throw new HttpError(400, `Grandezze sconosciute: ${unknown.join(', ')}`);
+  const { from, to } = span(url, 24 * 3600);
+
+  if (to - from > RAW_SERIES_MAX_SEC) return { ...seriesHourly(deps.db, cols, from, to), resolution: 'hour' };
+
+  const raw = seriesRaw(deps.db, 'process', cols, from, to);
+  const last = raw.ts.at(-1) ?? -Infinity;
+  for (const row of deps.store.pendingRows('process')) {
+    if (row.ts < from || row.ts >= to || row.ts <= last) continue;
+    raw.ts.push(row.ts);
+    for (const c of cols) raw.values[c]!.push(row.values[c] ?? null);
+  }
+  return { ...raw, resolution: 'raw' };
+}
+
+function addNote(deps: WebDeps, body: unknown) {
+  const { text, ts } = (body ?? {}) as { text?: unknown; ts?: unknown };
+  if (typeof text !== 'string' || text.trim() === '') throw new HttpError(400, 'Testo della nota mancante');
+  if (text.length > MAX_NOTE_LENGTH) throw new HttpError(400, `Nota troppo lunga (massimo ${MAX_NOTE_LENGTH} caratteri)`);
+  const current = deps.timeKeeper.toUnix(deps.timeKeeper.stamp());
+  if (current === null) throw new HttpError(503, 'Ora del sistema non ancora sincronizzata');
+  let when: UnixSeconds = current;
+  if (ts !== undefined) {
+    if (typeof ts !== 'number' || !Number.isInteger(ts) || ts > current + 60 || ts < current - 30 * 24 * 3600) {
+      throw new HttpError(400, 'Orario della nota non valido (al massimo 30 giorni fa, non nel futuro)');
+    }
+    when = ts;
+  }
+  const id = insertEvent(deps.db, 'note', when, { text: text.trim() });
+  return { id, ts: when };
+}
+
+/** `from`/`to` in Unix seconds; defaults to the last `defaultSec` seconds. */
+function span(url: URL, defaultSec: number): { from: UnixSeconds; to: UnixSeconds } {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const to = intParam(url, 'to') ?? nowSec + 60;
+  const from = intParam(url, 'from') ?? to - defaultSec;
+  if (from >= to) throw new HttpError(400, 'Intervallo vuoto: from deve precedere to');
+  if (to - from > MAX_SPAN_SEC) throw new HttpError(400, 'Intervallo troppo lungo');
+  return { from, to };
+}
+
+function intParam(url: URL, name: string): number | undefined {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value)) throw new HttpError(400, `Parametro ${name} non valido`);
+  return value;
+}
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > 4096) throw new HttpError(413, 'Richiesta troppo grande');
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'JSON non valido');
+  }
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+function serveStatic(staticDir: string, pathname: string, res: ServerResponse): void {
+  const root = resolve(staticDir);
+  const file = resolve(join(root, normalize(pathname === '/' ? '/index.html' : decodeURIComponent(pathname))));
+  if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) throw new HttpError(404, 'Non trovato');
+  res.writeHead(200, { 'content-type': CONTENT_TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+  createReadStream(file).pipe(res);
+}

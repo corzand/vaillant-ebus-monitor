@@ -1,0 +1,68 @@
+# pdc-monitor
+
+Monitoraggio di una pompa di calore **Vaillant aroTHERM** con centralina **multiMATIC VRC 700** e pavimento radiante, letta dal bus **eBUS** con [ebusd](https://github.com/john30/ebusd) su un Raspberry Pi.
+
+*English summary: a small TypeScript app that reads a Vaillant heat pump and its VRC 700 controller through ebusd, stores minute data in SQLite, and shows a dashboard plus a daily email report. Read-only by default. Docs and reports are in Italian, code and comments in English.*
+
+## Cosa fa
+
+- **Acquisizione:** legge ogni 60 secondi le grandezze di processo (mandata, ritorno, temperatura esterna, modulazione, potenza elettrica e termica, sensore ambiente), ogni 15 minuti i contatori e ogni minuto i parametri della centralina. Le corrispondenze con i messaggi ebusd sono in [`catalog.ts`](catalog.ts).
+- **Archivio:** SQLite in modalità WAL, con replica continua su Backblaze B2 tramite Litestream.
+- **Analisi:**
+  - cicli del compressore e COP;
+  - kWh per grado-giorno, con il meteo di Open-Meteo;
+  - anomalie: cicli brevi, salto mandata/ritorno, mandata sopra la richiesta, resistenza accesa, perdita del bus;
+  - il "regime basso" della pompa di calore (circa 0,3 kW invece di 0,5–0,6).
+- **Dashboard** web (TypeScript e uPlot) e **report email delle 8** con l'API di Resend.
+- **Monitoraggio:** battiti verso Healthchecks.io per l'app e per il bus.
+- **Stanze:** strumenti per leggere in ascolto passivo il bus RS485 dei termostati Eurotherm Smartcomfort ([`docs/eurotherm.md`](docs/eurotherm.md)).
+
+## Sola lettura, con tre eccezioni da attivare a mano
+
+L'app legge l'API HTTP di ebusd solo con `GET` e non pubblica mai su MQTT. Le uniche scritture sulla centralina stanno in [`src/control/`](src/control/) e sono spente finché non le attivi nel `.env`:
+
+| Variabile | Cosa scrive |
+|---|---|
+| `CLOCK_SYNC=on` | data e ora della VRC 700 dopo un'interruzione di corrente (la centralina non ha batteria) |
+| `RESTART_TEST=on` | una prova a tempo del modo operativo della ZONE 1 (Spento ↔ Giorno) |
+| `MODULATION_TEST=on` | una prova di 4 giorni di curva, temperatura giorno e attivazione ambiente, poi il ritorno ai valori di prima |
+
+Ogni scrittore accetta solo i propri comandi esatti e rilegge dopo ogni scrittura. Le ultime due erano prove fatte su un impianto preciso, con i suoi valori di partenza: leggi il codice prima di attivarle sul tuo. Scrivere sulla centralina è a tuo rischio.
+
+## Provarla senza impianto
+
+Serve Node.js 24.
+
+```sh
+npm ci
+npm run dev        # dashboard su http://localhost:3000, con un ebusd simulato e 7 giorni di storico sintetico
+npm test           # node --test
+npm run typecheck
+```
+
+Contro un ebusd vero (solo letture):
+
+```sh
+EBUSD_URL=http://<IP-DEL-PI>:8080 DB_PATH=./data/dev.db npm start
+EBUSD_URL=http://<IP-DEL-PI>:8080 npm run snapshot    # legge una volta tutto il catalogo
+```
+
+## Installazione sul Pi
+
+- [`setup-ebus.sh`](setup-ebus.sh): ebusd e Mosquitto in Docker.
+- [`docs/deploy.md`](docs/deploy.md): l'app, la replica Litestream e l'aggiornamento automatico da GHCR. La CI costruisce l'immagine arm64 come `ghcr.io/<utente>/<repository>`. Nei file di [`deploy/`](deploy/) e in `docs/deploy.md` sostituisci `OWNER/vaillant-ebus-monitor` con il tuo.
+- [`docs/ripristino.md`](docs/ripristino.md): ripristino dopo un guasto.
+- [`docs/accesso-remoto.md`](docs/accesso-remoto.md): accesso da fuori casa con un tunnel Cloudflare e Cloudflare Access.
+
+La configurazione arriva da variabili d'ambiente ([`src/config.ts`](src/config.ts), esempio in [`deploy/.env.example`](deploy/.env.example)). Imposta `WEATHER_LATITUDE` e `WEATHER_LONGITUDE` sulla tua zona: il valore predefinito è solo un esempio.
+
+## Documenti
+
+- [`docs/design-fase-1.md`](docs/design-fase-1.md): architettura, modello dei dati e decisioni.
+- [`docs/inventario-ebusd.md`](docs/inventario-ebusd.md): i messaggi che ebusd espone per questa centralina e questa pompa di calore.
+
+Alcuni commenti nel codice rimandano a `NOTES.md`, il diario delle misure fatte sull'impianto: non è incluso in questo repository.
+
+## Licenza
+
+[MIT](LICENSE). Non è un progetto Vaillant né è affiliato a Vaillant: i nomi dei prodotti servono solo a dire con quale impianto funziona.

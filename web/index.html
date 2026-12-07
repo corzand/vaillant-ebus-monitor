@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pompa di calore</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Pompa di calore</h1>
+      <p id="status" class="status">Caricamento…</p>
+    </header>
+    <main>
+      <section aria-labelledby="today-title">
+        <h2 id="today-title">Oggi</h2>
+        <div id="today" class="cards today"></div>
+        <p id="today-note" class="hint"></p>
+      </section>
+
+      <section aria-labelledby="now-title">
+        <h2 id="now-title">Adesso</h2>
+        <div id="now-cards" class="cards"></div>
+        <dl id="params" class="params"></dl>
+      </section>
+
+      <!-- One period for everything below: charts, days and events. -->
+      <form id="period" class="period" aria-label="Periodo di grafici, giorni ed eventi">
+        <span class="period-title">Periodo</span>
+        <div class="presets" role="group" aria-label="Periodi rapidi">
+          <button type="button" data-preset="1" aria-pressed="true">24 h</button>
+          <button type="button" data-preset="7" aria-pressed="false">7 g</button>
+          <button type="button" data-preset="30" aria-pressed="false">30 g</button>
+          <button type="button" data-preset="season" aria-pressed="false">Stagione</button>
+          <button type="button" id="period-back" class="back" disabled aria-label="Periodo precedente" title="Torna al periodo precedente (anche con doppio clic su un grafico)">↶</button>
+        </div>
+        <div class="span-fields">
+          <label>da <input id="period-from" type="datetime-local" required /></label>
+          <label>a <input id="period-to" type="datetime-local" required /></label>
+          <button type="submit">Applica</button>
+        </div>
+        <p id="period-error" class="period-error" role="alert" hidden></p>
+      </form>
+
+      <section aria-labelledby="totals-title">
+        <h2 id="totals-title">Totali del periodo</h2>
+        <div id="totals" class="cards totals"></div>
+        <p id="totals-note" class="hint"></p>
+      </section>
+
+      <section aria-labelledby="charts-title">
+        <h2 id="charts-title">Grafici</h2>
+        <p class="hint">Trascina su un grafico per ingrandire un intervallo: diventa il periodo di tutta la pagina. Doppio clic per tornare al periodo precedente. Le linee tratteggiate verticali indicano i cambi di parametro.</p>
+        <h3>Temperature (°C)</h3>
+        <div id="chart-temp" class="chart"></div>
+        <h3>Potenze (kW)</h3>
+        <div id="chart-power" class="chart"></div>
+        <h3>Modulazione compressore (%)</h3>
+        <div id="chart-mod" class="chart"></div>
+      </section>
+
+      <section aria-labelledby="days-title">
+        <h2 id="days-title">Giorni</h2>
+        <div id="days" class="table-wrap"></div>
+      </section>
+
+      <section aria-labelledby="events-title">
+        <h2 id="events-title">Eventi</h2>
+        <form id="note-form" class="note-form">
+          <label for="note-text" class="sr-only">Nota</label>
+          <input id="note-text" name="text" maxlength="1000" placeholder="Aggiungi una nota, es. finestre aperte 2 ore" autocomplete="off" />
+          <button type="submit">Salva</button>
+        </form>
+        <ul id="events" class="events"></ul>
+      </section>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

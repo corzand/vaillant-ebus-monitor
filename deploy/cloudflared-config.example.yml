@@ -1,0 +1,9 @@
+# ~/pdc-monitor/cloudflared/config.yml on the Pi (the tunnel id comes from `cloudflared tunnel create`).
+tunnel: <TUNNEL-ID>
+credentials-file: /etc/cloudflared/<TUNNEL-ID>.json
+ingress:
+  - hostname: pdc.example.org
+    service: http://localhost:3000
+  - hostname: ssh-pdc.example.org
+    service: ssh://localhost:22
+  - service: http_status:404

@@ -1,0 +1,130 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { catalog } from '../catalog.ts';
+import { Acquisition } from './acquisition/acquisition.ts';
+import { BusMonitor } from './acquisition/bus-monitor.ts';
+import { Poller } from './acquisition/poller.ts';
+import { syncCheck, TimeKeeper } from './acquisition/time-keeper.ts';
+import { metricsOf, validateCatalog } from './catalog/types.ts';
+import { loadConfig } from './config.ts';
+import { ClockSync, EbusctlClockWriter } from './control/clock-sync.ts';
+import { EbusctlHeatingWriter, ModulationTest } from './control/modulation-test.ts';
+import { EbusctlZoneModeWriter, RestartTest } from './control/restart-test.ts';
+import { EbusdClient } from './ebusd/client.ts';
+import { Jobs } from './jobs/runner.ts';
+import { consoleLogger as log } from './log.ts';
+import { Heartbeat } from './monitor/heartbeat.ts';
+import { createNotifier } from './notify/notifier.ts';
+import { openDb } from './store/db.ts';
+import { Store } from './store/store.ts';
+import { AccessVerifier } from './web/access-jwt.ts';
+import { createWebServer } from './web/server.ts';
+
+const config = loadConfig();
+validateCatalog(catalog);
+
+mkdirSync(dirname(config.dbPath), { recursive: true });
+const db = openDb(config.dbPath);
+const timeKeeper = new TimeKeeper(syncCheck(config.timeSyncFile));
+const store = new Store(db, catalog, timeKeeper, { maxPendingSec: config.maxPendingSec });
+const ebusd = new EbusdClient(config.ebusdUrl, config.ebusdTimeoutMs);
+const poller = new Poller(ebusd, catalog, timeKeeper, { retryDelayMs: config.busRetryDelaySec * 1000 });
+const acquisition = new Acquisition(
+  { poller, store, bus: new BusMonitor(config.busDownThreshold), timeKeeper, log },
+  config,
+);
+const notifier = createNotifier(config.mail, log);
+const heartbeat = new Heartbeat(
+  { systemUrl: config.healthcheckSystemUrl, busUrl: config.healthcheckBusUrl, outageNoticeSec: 3600 },
+  notifier,
+  log,
+);
+const jobs = new Jobs({
+  db,
+  store,
+  acquisition,
+  timeKeeper,
+  notifier,
+  heartbeat,
+  config,
+  log,
+  processKeys: metricsOf(catalog, 'process').map(([k]) => k),
+  ...(config.clockSync.enabled
+    ? {
+        clockSync: new ClockSync({
+          db,
+          ebusd,
+          writer: new EbusctlClockWriter(config.clockSync.ebusctlHost, config.clockSync.ebusctlPort),
+          notifier,
+          log,
+        }),
+      }
+    : {}),
+  ...(config.restartTest.enabled
+    ? {
+        restartTest: new RestartTest({
+          db,
+          ebusd,
+          writer: new EbusctlZoneModeWriter(config.clockSync.ebusctlHost, config.clockSync.ebusctlPort),
+          notifier,
+          log,
+        }),
+      }
+    : {}),
+  ...(config.modulationTest.enabled
+    ? {
+        modulationTest: new ModulationTest({
+          db,
+          ebusd,
+          writer: new EbusctlHeatingWriter(config.clockSync.ebusctlHost, config.clockSync.ebusctlPort),
+          notifier,
+          log,
+        }),
+      }
+    : {}),
+});
+
+const staticDir = fileURLToPath(new URL('../web/dist', import.meta.url));
+const server = createWebServer({
+  db,
+  store,
+  acquisition,
+  catalog,
+  timeKeeper,
+  staticDir,
+  log,
+  ...(config.remoteAuth ? { remoteAuth: config.remoteAuth } : {}),
+  ...(config.access ? { access: new AccessVerifier(config.access.teamDomain, config.access.aud) } : {}),
+});
+
+acquisition.start();
+jobs.start();
+server.listen(config.httpPort, () =>
+  log('info', 'pdc-monitor started', {
+    ebusdUrl: config.ebusdUrl,
+    dbPath: config.dbPath,
+    httpPort: config.httpPort,
+    clockSynced: timeKeeper.synced(),
+    email: config.mail ? 'resend' : 'log only',
+    healthchecks: Boolean(config.healthcheckSystemUrl),
+    controllerClockSync: config.clockSync.enabled,
+    restartTest: config.restartTest.enabled,
+    modulationTest: config.modulationTest.enabled,
+    remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
+  }),
+);
+
+let stopping = false;
+async function shutdown(signal: string): Promise<void> {
+  if (stopping) return;
+  stopping = true;
+  log('info', 'stopping', { signal });
+  jobs.stop();
+  server.close();
+  await acquisition.stop();
+  db.close();
+  process.exit(0);
+}
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
