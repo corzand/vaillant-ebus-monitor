@@ -40,11 +40,12 @@ npm test           # node --test
 npm run typecheck
 ```
 
-Contro un ebusd vero (solo letture):
+Contro un ebusd vero (solo letture). L'API HTTP di ebusd ascolta solo sul Pi, perché con `--enabledefine` può anche scrivere sul bus: dal PC ci si arriva con un tunnel SSH.
 
 ```sh
-EBUSD_URL=http://<IP-DEL-PI>:8080 DB_PATH=./data/dev.db npm start
-EBUSD_URL=http://<IP-DEL-PI>:8080 npm run snapshot    # legge una volta tutto il catalogo
+ssh -N -L 8080:127.0.0.1:8080 <utente>@<IP-DEL-PI> &
+EBUSD_URL=http://localhost:8080 DB_PATH=./data/dev.db npm start
+EBUSD_URL=http://localhost:8080 npm run snapshot    # legge una volta tutto il catalogo
 ```
 
 ## Installazione sul Pi

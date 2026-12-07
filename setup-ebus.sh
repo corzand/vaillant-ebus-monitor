@@ -8,9 +8,11 @@
 # Crea ~/ebus con docker-compose.yml e la configurazione di Mosquitto,
 # avvia i container e mostra cosa ebusd vede sul bus.
 #
-# Mosquitto (1883) e ebusctl (8888) accettano comandi di scrittura sul bus senza autenticazione:
-# sono esposti solo su 127.0.0.1, quindi raggiungibili solo dal Pi. ebusd parla con Mosquitto
-# sulla rete interna di Docker. L'API HTTP (8080) resta aperta alla rete di casa: solo letture.
+# Mosquitto (1883), ebusctl (8888) e l'API HTTP (8080) sono esposti solo su 127.0.0.1, quindi
+# raggiungibili solo dal Pi. Tutti e tre possono mandare telegrammi sul bus senza autenticazione:
+# con --enabledefine anche l'API HTTP accetta define=<definizione> e la invia subito (required=1),
+# quindi non è di sola lettura. ebusd parla con Mosquitto, e l'app con ebusd, sulla rete interna di
+# Docker. Dal PC si arriva all'API HTTP con un tunnel SSH: ssh -L 8080:127.0.0.1:8080 <utente>@<pi>
 set -euo pipefail
 
 MODE="${1:-usb}"
@@ -103,7 +105,7 @@ services:
 ${DEVICES_BLOCK}
     ports:
       - "127.0.0.1:8888:8888"   # ebusctl, only from the Pi
-      - "8080:8080"   # API HTTP / JSON
+      - "127.0.0.1:8080:8080"   # API HTTP / JSON, only from the Pi (it can write: see the header)
     command:
       - "--foreground"
       - "--scanconfig"
@@ -112,7 +114,7 @@ ${DEVICES_BLOCK}
       - "--mqtthost=mosquitto"
       - "--mqttport=1883"
       - "--mqttjson"
-      - "--enabledefine"   # ebusctl define, for extra-messages.sh (ebusctl is reachable only from the Pi)
+      - "--enabledefine"   # for extra-messages.sh; also enables HTTP define, hence 8080 only on 127.0.0.1
 
   ebusd-extra:
     image: john30/ebusd:latest
@@ -143,5 +145,5 @@ echo "=== Dispositivi trovati sul bus ==="
 docker exec ebusd ebusctl scan result || true
 
 echo
-echo "Fatto. Dati in JSON:  http://$(hostname).local:8080/data"
+echo "Fatto. Dati in JSON, dal Pi:  curl http://127.0.0.1:8080/data"
 echo "Log di ebusd:         docker logs -f ebusd"
