@@ -7,6 +7,7 @@ import { transaction, type Db } from '../store/db.ts';
 import {
   authorizeUrl,
   fetchQuarters,
+  MAX_QUARTER_WINDOW_SEC,
   requestTokens,
   SolarEdgeHttpError,
   type OAuthClient,
@@ -43,8 +44,8 @@ export type SolarTickResult =
 const CALLS_PER_UPDATE = 4;
 /** Quarters already stored are read again for this long, until SolarEdge has their final value. */
 const OVERLAP_SEC = 2 * 3600;
-/** At most one day per update: one day per call is verified, longer spans are not. */
-const MAX_SPAN_SEC = 24 * 3600;
+/** At most a week per update (the API limit), minus a quarter so that rounding `from` down stays inside it. */
+const MAX_SPAN_SEC = MAX_QUARTER_WINDOW_SEC - 900;
 const REFRESH_MARGIN_SEC = 300;
 const PENDING_SEC = 15 * 60;
 const QUARTER = 900;
@@ -179,7 +180,7 @@ export class SolarSync {
     this.d.log('warn', 'solaredge authorization required');
     await this.d.notifier.send(
       'fotovoltaico: serve l\'autorizzazione',
-      `La lettura dei dati SolarEdge ${why}.\nApri la dashboard all'indirizzo /solaredge/authorize e consenti l'accesso all'impianto: i quarti d'ora mancanti (fino a un giorno per aggiornamento) vengono recuperati da soli.`,
+      `La lettura dei dati SolarEdge ${why}.\nApri la dashboard all'indirizzo /solaredge/authorize e consenti l'accesso all'impianto: i quarti d'ora mancanti (fino a una settimana per aggiornamento) vengono recuperati da soli.`,
     );
   }
 

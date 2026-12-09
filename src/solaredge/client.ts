@@ -10,6 +10,8 @@ export const TOKEN_URL = 'https://monitoringapi.solaredge.com/v2/oauth2/token';
 export const API_URL = 'https://monitoringapi.solaredge.com/v2/sites/';
 
 const QUARTER = 900;
+/** Longest span of one quarter-hour request: "resolution=QUARTER_HOUR supports a maximum window of 1 week" (HTTP 400 beyond). */
+export const MAX_QUARTER_WINDOW_SEC = 7 * 86_400;
 const TIMEOUT_MS = 20_000;
 
 type Fetch = typeof fetch;

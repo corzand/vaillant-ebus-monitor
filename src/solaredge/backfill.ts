@@ -1,6 +1,6 @@
 /**
  * `npm run solar:backfill -- 2026-11-13 2026-12-08`: fills the `solar` table for whole local days
- * (both included), one day per request, e.g. for the days before the SolarEdge link existed.
+ * (both included), up to a week per request, e.g. for the days before the SolarEdge link existed.
  *
  * Run it where the app runs, next to it: `docker exec pdc-monitor npm run solar:backfill -- FROM TO`.
  * It uses the access token the app obtained last and never refreshes it: the refresh token rotates,
@@ -10,10 +10,10 @@
 import { localDate, localToUtc } from '../analytics/time.ts';
 import type { UnixSeconds } from '../analytics/types.ts';
 import type { Db } from '../store/db.ts';
-import { fetchQuarters, SolarEdgeHttpError, type Tokens } from './client.ts';
+import { fetchQuarters, MAX_QUARTER_WINDOW_SEC, type Tokens } from './client.ts';
 import { recordSolarCall, solarCallsThisMonth, storeQuarters } from './sync.ts';
 
-const CALLS_PER_DAY = 3;
+const CALLS_PER_WINDOW = 3;
 /** The API allows 10 calls a minute: one every 7 s stays below. */
 const CALL_SPACING_MS = 7000;
 const TOKEN_MARGIN_SEC = 15 * 60;
@@ -41,6 +41,20 @@ export function localDays(first: string, last: string, timeZone = 'Europe/Rome')
     });
   }
   return days;
+}
+
+/**
+ * Consecutive days joined into request windows of at most a week (7 × 24 h): a week that contains
+ * the 25-hour day of the autumn clock change is one day shorter.
+ */
+export function weekWindows(days: readonly Day[]): Day[][] {
+  const windows: Day[][] = [];
+  for (const day of days) {
+    const current = windows.at(-1);
+    if (current && day.from === current.at(-1)!.to && day.to - current[0]!.from <= MAX_QUARTER_WINDOW_SEC) current.push(day);
+    else windows.push([day]);
+  }
+  return windows;
 }
 
 export interface BackfillDeps {
@@ -77,7 +91,8 @@ export async function backfillDays(days: readonly Day[], deps: BackfillDeps): Pr
     }
   }) as typeof fetch;
 
-  const needed = days.length * CALLS_PER_DAY;
+  const windows = weekWindows(days);
+  const needed = windows.length * CALLS_PER_WINDOW;
   const used = solarCallsThisMonth(deps.db, deps.now());
   if (used + needed > deps.monthlyCalls) {
     return { days: 0, quarters: 0, stopped: `servono ${needed} chiamate, questo mese ne restano ${deps.monthlyCalls - used}` };
@@ -85,7 +100,10 @@ export async function backfillDays(days: readonly Day[], deps: BackfillDeps): Pr
 
   let done = 0;
   let quarters = 0;
-  for (const day of days) {
+  for (const window of windows) {
+    const first = window[0]!;
+    const last = window.at(-1)!;
+    const label = first === last ? first.date : `${first.date} → ${last.date}`;
     const tokens = deps.readTokens();
     if (!tokens) return { days: done, quarters, stopped: 'SolarEdge non autorizzato' };
     if (tokens.expiresAt - TOKEN_MARGIN_SEC < deps.now()) {
@@ -93,19 +111,18 @@ export async function backfillDays(days: readonly Day[], deps: BackfillDeps): Pr
     }
     try {
       const rows = await fetchQuarters(
-        { siteId: deps.siteId, accessToken: tokens.accessToken, from: day.from, to: Math.min(day.to, deps.now()) },
+        { siteId: deps.siteId, accessToken: tokens.accessToken, from: first.from, to: Math.min(last.to, deps.now()) },
         () => recordSolarCall(deps.db, deps.now()),
         fetchFn,
       );
-      // The answer may start with the quarter that contains `from`: keep only the quarters of the day.
-      const inDay = rows.filter((r) => r.ts >= day.from && r.ts < day.to);
-      storeQuarters(deps.db, inDay);
-      done++;
-      quarters += inDay.length;
-      deps.log(`${day.date}: ${inDay.length} quarti d'ora`);
+      // The answer may start with the quarter that contains `from`: keep only the quarters of the window.
+      const inWindow = rows.filter((r) => r.ts >= first.from && r.ts < last.to);
+      storeQuarters(deps.db, inWindow);
+      done += window.length;
+      quarters += inWindow.length;
+      deps.log(`${label}: ${inWindow.length} quarti d'ora`);
     } catch (err) {
-      const status = err instanceof SolarEdgeHttpError ? ` (HTTP ${err.status})` : '';
-      return { days: done, quarters, stopped: `${day.date}: ${(err as Error).message}${status}` };
+      return { days: done, quarters, stopped: `${label}: ${(err as Error).message}` };
     }
   }
   return { days: done, quarters };
@@ -134,7 +151,8 @@ if (import.meta.main) {
   const db = openDb(config.dbPath);
   const tokens = new TokenFile(config.solarEdge.tokenFile);
   const days = localDays(first, last);
-  console.log(`${days.length} giorni, ${days.length * CALLS_PER_DAY} chiamate, circa ${Math.ceil((days.length * CALLS_PER_DAY * CALL_SPACING_MS) / 60_000)} minuti`);
+  const calls = weekWindows(days).length * CALLS_PER_WINDOW;
+  console.log(`${days.length} giorni, ${calls} chiamate, circa ${Math.ceil((calls * CALL_SPACING_MS) / 60_000)} minuti`);
   const result = await backfillDays(days, {
     db,
     siteId: config.solarEdge.siteId,

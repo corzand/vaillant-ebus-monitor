@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { backfillDays, localDays, type BackfillDeps } from '../../src/solaredge/backfill.ts';
+import { backfillDays, localDays, weekWindows, type BackfillDeps } from '../../src/solaredge/backfill.ts';
 import type { Tokens } from '../../src/solaredge/client.ts';
 import { solarCallsThisMonth, solarRows } from '../../src/solaredge/sync.ts';
 import { openDb, type Db } from '../../src/store/db.ts';
@@ -23,6 +23,24 @@ describe('localDays', () => {
   it('refuses malformed dates and gives nothing for an inverted range', () => {
     assert.throws(() => localDays('13/11/2026', '2026-11-14'));
     assert.deepEqual(localDays('2026-11-14', '2026-11-13'), []);
+  });
+});
+
+describe('weekWindows', () => {
+  it('joins the days into windows of at most a week', () => {
+    const sizes = weekWindows(localDays('2026-11-13', '2026-12-08')).map((w) => w.length);
+    assert.deepEqual(sizes, [7, 7, 7, 5]);
+  });
+
+  it('makes the week with the 25-hour day one day shorter', () => {
+    const windows = weekWindows(localDays('2026-10-22', '2026-11-04'));
+    assert.deepEqual(windows.map((w) => w.length), [6, 7, 1]);
+    for (const w of windows) assert.ok(w.at(-1)!.to - w[0]!.from <= 7 * 86_400);
+  });
+
+  it('does not join days that are not consecutive', () => {
+    const days = [...localDays('2026-11-01', '2026-11-02'), ...localDays('2026-11-05', '2026-11-05')];
+    assert.deepEqual(weekWindows(days).map((w) => w.length), [2, 1]);
   });
 });
 
@@ -71,13 +89,16 @@ describe('backfillDays', () => {
     status429 = 0;
   });
 
-  it('stores only the quarters of each day, three calls per day, counted in the month', async () => {
-    const days = localDays('2026-11-13', '2026-11-14');
+  it('asks a week per request, stores only its quarters and counts the calls in the month', async () => {
+    const days = localDays('2026-11-13', '2026-11-21');
     const result = await backfillDays(days, deps());
-    assert.deepEqual(result, { days: 2, quarters: 2 });
-    assert.equal(calls.length, 6);
+    assert.deepEqual(result, { days: 9, quarters: 2 });
+    assert.equal(calls.length, 6, 'two windows: 7 days and 2 days');
     assert.ok(calls.every((c) => c.includes('/v2/sites/42/')));
-    assert.deepEqual(solarRows(db, 0, NOW).map((r) => r.ts), days.map((d) => d.from));
+    const from = (c: string) => Date.parse(new URL(c).searchParams.get('from')!) / 1000;
+    const to = (c: string) => Date.parse(new URL(c).searchParams.get('to')!) / 1000;
+    assert.equal(to(calls[0]!) - from(calls[0]!), 7 * 86_400);
+    assert.deepEqual(solarRows(db, 0, NOW).map((r) => r.ts), [days[0]!.from, days[7]!.from]);
     assert.equal(solarCallsThisMonth(db, NOW), 6);
     assert.ok(sleeps.length >= 5 && sleeps.every((ms) => ms > 0 && ms <= 7000), 'calls are spaced');
   });
@@ -91,8 +112,8 @@ describe('backfillDays', () => {
   });
 
   it('refuses to start when the month has not enough calls left', async () => {
-    const result = await backfillDays(localDays('2026-11-01', '2026-11-30'), deps({ monthlyCalls: 50 }));
-    assert.match(result.stopped!, /servono 90 chiamate/);
+    const result = await backfillDays(localDays('2026-11-01', '2026-11-30'), deps({ monthlyCalls: 10 }));
+    assert.match(result.stopped!, /servono 15 chiamate/);
     assert.equal(calls.length, 0);
   });
 
@@ -108,6 +129,6 @@ describe('backfillDays', () => {
     status429 = 2;
     const result = await backfillDays(localDays('2026-11-13', '2026-11-14'), deps());
     assert.equal(result.days, 0);
-    assert.match(result.stopped!, /2026-11-13: SolarEdge energy: HTTP 429/);
+    assert.match(result.stopped!, /^2026-11-13 → 2026-11-14: SolarEdge energy: HTTP 429$/);
   });
 });
