@@ -1,4 +1,6 @@
+import { dirname, join } from 'node:path';
 import type { MailConfig } from './notify/notifier.ts';
+import type { SolarEdgeConfig } from './solaredge/sync.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
 
 export interface Config {
@@ -39,6 +41,8 @@ export interface Config {
   remoteAuth: { user: string; password: string } | undefined;
   /** Cloudflare Access in front of the tunnel: team domain and the dashboard application's AUD tag. */
   access: { teamDomain: string; aud: string } | undefined;
+  /** SolarEdge photovoltaic data from the cloud API (read only); unset = not read. */
+  solarEdge: (SolarEdgeConfig & { tokenFile: string }) | undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -71,6 +75,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     restartTest: { enabled: env['RESTART_TEST'] === 'on' },
     modulationTest: { enabled: env['MODULATION_TEST'] === 'on' },
+    solarEdge: solarEdgeConfig(env),
+  };
+}
+
+function solarEdgeConfig(env: NodeJS.ProcessEnv): Config['solarEdge'] {
+  const clientId = env['SOLAREDGE_CLIENT_ID'];
+  const clientSecret = env['SOLAREDGE_CLIENT_SECRET'];
+  const siteId = env['SOLAREDGE_SITE_ID'];
+  if (!clientId && !clientSecret && !siteId) return undefined;
+  if (!clientId || !clientSecret || !siteId) throw new Error('SOLAREDGE_CLIENT_ID, SOLAREDGE_CLIENT_SECRET and SOLAREDGE_SITE_ID go together');
+  return {
+    clientId,
+    clientSecret,
+    siteId,
+    intervalSec: int(env, 'SOLAREDGE_INTERVAL_MIN', 120) * 60,
+    monthlyCalls: int(env, 'SOLAREDGE_MONTHLY_CALLS', 1800),
+    tokenFile: env['SOLAREDGE_TOKEN_FILE'] || join(dirname(env['DB_PATH'] ?? './data/pdc-monitor.db'), 'solaredge-token.json'),
   };
 }
 

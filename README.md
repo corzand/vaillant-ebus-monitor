@@ -15,6 +15,7 @@ Monitoraggio di una pompa di calore **Vaillant aroTHERM** con centralina **multi
   - il "regime basso" della pompa di calore (circa 0,3 kW invece di 0,5–0,6).
 - **Dashboard** web (TypeScript e uPlot) e **report email delle 8** con l'API di Resend.
 - **Monitoraggio:** battiti verso Healthchecks.io per l'app e per il bus.
+- **Fotovoltaico (facoltativo):** produzione, scambio con la rete e batterie di un impianto SolarEdge, a quarti d'ora, dall'API cloud in sola lettura ([`src/solaredge/`](src/solaredge/), impostazioni in [`deploy/.env.example`](deploy/.env.example)). Ne ricava il consumo della casa.
 - **Stanze:** strumenti per leggere in ascolto passivo il bus RS485 dei termostati Eurotherm Smartcomfort ([`docs/eurotherm.md`](docs/eurotherm.md)).
 
 ## Sola lettura, con tre eccezioni da attivare a mano

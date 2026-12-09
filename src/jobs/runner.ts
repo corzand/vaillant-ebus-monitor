@@ -9,6 +9,7 @@ import type { RestartTest } from '../control/restart-test.ts';
 import type { Logger } from '../log.ts';
 import { downtimeBeforeStart, formatTime, type Heartbeat } from '../monitor/heartbeat.ts';
 import type { Notifier } from '../notify/notifier.ts';
+import type { SolarSync } from '../solaredge/sync.ts';
 import { buildDailyReport } from '../report/build.ts';
 import { anomalyLabel, formatDailyReport } from '../report/format.ts';
 import { runHourTotals } from '../report/period.ts';
@@ -41,6 +42,8 @@ export interface JobDeps {
   restartTest?: RestartTest;
   /** Present only when MODULATION_TEST=on. */
   modulationTest?: ModulationTest;
+  /** Present only when the SolarEdge settings are there. */
+  solar?: SolarSync;
 }
 
 /** Periodic jobs. Each one is skipped while the clock is not synchronised and never throws. */
@@ -63,6 +66,8 @@ export class Jobs {
       everyMinutes(15, 4, () => void this.controllerClock()),
       everyMinutes(5, 3, () => void this.restartTest()),
       everyMinutes(5, 2, () => void this.modulationTest()),
+      // Every hour, but SolarSync updates only every SOLAREDGE_INTERVAL_MIN (credits are limited).
+      hourlyAt(37, () => void this.solar()),
     );
     void this.startup();
   }
@@ -183,6 +188,19 @@ export class Jobs {
       else this.d.log('info', 'modulation test', result);
     } catch (err) {
       this.d.log('error', 'modulation test failed', { error: (err as Error).message });
+    }
+  }
+
+  /** Photovoltaic quarters from the SolarEdge cloud (read only), when due. Not run at start-up. */
+  async solar(): Promise<void> {
+    const now = this.now();
+    if (!this.d.solar || now === null) return;
+    try {
+      const result = await this.d.solar.tick(now);
+      if (result.action === 'failed') this.d.log('warn', 'solaredge update failed', { error: result.error });
+      else if (result.action !== 'waiting') this.d.log(result.action === 'updated' ? 'debug' : 'info', 'solaredge update', result);
+    } catch (err) {
+      this.d.log('error', 'solaredge update failed', { error: (err as Error).message });
     }
   }
 
