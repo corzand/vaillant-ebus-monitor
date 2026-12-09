@@ -31,6 +31,12 @@ CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
 CREATE INDEX IF NOT EXISTS events_kind_ts ON events (kind, ts);
 CREATE TABLE IF NOT EXISTS daily_reports (date TEXT PRIMARY KEY, data TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS weather (ts INTEGER PRIMARY KEY, temp REAL NOT NULL);
+-- SolarEdge photovoltaic system, one row per quarter hour (src/solaredge/): energies in Wh, battery state at the quarter.
+CREATE TABLE IF NOT EXISTS solar (
+  ts INTEGER PRIMARY KEY,
+  pv_wh REAL, import_wh REAL, export_wh REAL, charge_wh REAL, discharge_wh REAL,
+  battery_wh REAL, battery_soe REAL
+);
 `;
 // hour_totals (sums of each hour for the period totals) is created and versioned by src/report/period.ts.
 
