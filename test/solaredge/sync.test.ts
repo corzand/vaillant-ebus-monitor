@@ -84,10 +84,11 @@ describe('SolarSync', () => {
     assert.equal(sync.status(NOW).callsThisMonth, 4);
   });
 
-  it('first reads the last day, then from two hours before the previous end', async () => {
+  it('first reads the last week, then from two hours before the previous end', async () => {
     tokens.write({ accessToken: 'a', refreshToken: 'r', expiresAt: NOW + 7200 });
     const first = await sync.tick(NOW);
-    assert.ok(first.action === 'updated' && first.to === NOW && first.to - first.from < 24 * 3600 + 900);
+    // Never longer than the API's one-week limit for quarter-hour requests, even after rounding `from` down.
+    assert.ok(first.action === 'updated' && first.to === NOW && first.to - first.from < 7 * 86_400 && first.to - first.from > 7 * 86_400 - 1800);
     const second = await sync.tick(NOW + 7200);
     assert.ok(second.action === 'updated');
     assert.equal(second.from, Math.floor((NOW - 7200) / 900) * 900);
