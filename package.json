@@ -13,6 +13,7 @@
     "snapshot": "node --disable-warning=ExperimentalWarning src/snapshot.ts",
     "report:rebuild": "node --disable-warning=ExperimentalWarning src/report/rebuild.ts",
     "weather:backfill":"node --disable-warning=ExperimentalWarning src/weather/backfill.ts",
+    "solar:backfill": "node --disable-warning=ExperimentalWarning src/solaredge/backfill.ts",
     "inventory": "node --disable-warning=ExperimentalWarning src/inventory.ts",
     "rs485:analyze": "node --disable-warning=ExperimentalWarning tools/rs485/analyze.ts",
     "build:web": "esbuild web/src/main.ts --bundle --minify --format=esm --target=es2020 --outdir=web/dist --entry-names=app --log-level=warning && node -e \"require('node:fs').copyFileSync('web/index.html','web/dist/index.html')\"",

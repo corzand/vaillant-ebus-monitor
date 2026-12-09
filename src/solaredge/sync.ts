@@ -98,13 +98,12 @@ export class SolarSync {
   }
 
   status(now: UnixSeconds) {
-    const month = localDate(now).slice(0, 7);
     const lastRun = Number(this.meta(META_LAST_RUN) ?? 0);
     return {
       authorized: this.d.tokens.read() !== null,
       lastUpdate: lastRun || null,
       lastError: this.lastError,
-      callsThisMonth: Number(this.meta(metaCalls(month)) ?? 0),
+      callsThisMonth: solarCallsThisMonth(this.d.db, now),
       monthlyCalls: this.d.config.monthlyCalls,
     };
   }
@@ -126,7 +125,7 @@ export class SolarSync {
     if (!force && now - lastRun < this.d.config.intervalSec - 300) return { action: 'waiting' };
 
     const month = localDate(now).slice(0, 7);
-    const calls = Number(this.meta(metaCalls(month)) ?? 0);
+    const calls = solarCallsThisMonth(this.d.db, now);
     if (calls + CALLS_PER_UPDATE > this.d.config.monthlyCalls) {
       await this.budgetMail(month, calls);
       return { action: 'over_budget', calls };
@@ -195,10 +194,7 @@ export class SolarSync {
   }
 
   private countCall(now: UnixSeconds): void {
-    const key = metaCalls(localDate(now).slice(0, 7));
-    this.d.db
-      .prepare(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`)
-      .run(key);
+    recordSolarCall(this.d.db, now);
   }
 
   private meta(key: string): string | undefined {
@@ -209,6 +205,18 @@ export class SolarSync {
   private setMeta(key: string, value: string): void {
     this.d.db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(key, value);
   }
+}
+
+/** One more SolarEdge API call in the calendar month of `now` (shared by the app and the backfill). */
+export function recordSolarCall(db: Db, now: UnixSeconds): void {
+  db.prepare(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`).run(
+    metaCalls(localDate(now).slice(0, 7)),
+  );
+}
+
+export function solarCallsThisMonth(db: Db, now: UnixSeconds): number {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(metaCalls(localDate(now).slice(0, 7))) as { value: string } | undefined;
+  return Number(row?.value ?? 0);
 }
 
 /** Upsert of the quarters: a value already stored is kept when the new answer has none. */
