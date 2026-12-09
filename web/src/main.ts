@@ -16,6 +16,7 @@ import {
   type Preset,
   type Span,
 } from './period';
+import { heatPumpQuarters, QUARTER, quarterKw, solarTotals, type SolarRow } from './solar';
 
 // --- API types (mirror of the server answers) ------------------------------------------------
 
@@ -283,6 +284,12 @@ interface Line {
   key: string;
   color: string;
   dashed?: boolean;
+  /** Legend name; default: the catalog label of `key`. */
+  name?: string;
+  /** Decimals in the legend (default 1). */
+  digits?: number;
+  /** Steps instead of slopes: for averages over an interval that starts at the timestamp. */
+  stepped?: boolean;
 }
 
 const CHARTS: { id: string; lines: Line[] }[] = [
@@ -431,7 +438,8 @@ function onSelect(u: uPlot): void {
   });
 }
 
-function drawChart(id: string, lines: Line[], series: Series, changes: StoredEvent[], span: Span): void {
+/** `yRange` fixes the vertical scale (a percentage reads 0–100); default: fitted to the data. */
+function drawChart(id: string, lines: Line[], series: Series, changes: StoredEvent[], span: Span, yRange?: [number, number]): void {
   const container = $(id);
   plots.get(id)?.destroy();
   plots.delete(id);
@@ -444,7 +452,7 @@ function drawChart(id: string, lines: Line[], series: Series, changes: StoredEve
   const opts: uPlot.Options = {
     width: container.clientWidth,
     height: 220,
-    scales: { x: { time: true, min: span.from, max: span.to } },
+    scales: { x: { time: true, min: span.from, max: span.to }, ...(yRange ? { y: { range: yRange } } : {}) },
     cursor: {
       // Same crosshair and same drag band on all charts.
       sync: { key: 'period' },
@@ -461,13 +469,14 @@ function drawChart(id: string, lines: Line[], series: Series, changes: StoredEve
     series: [
       { label: 'Ora', value: (_u: uPlot, v: number | null) => (v === null ? '—' : dateTime.format(new Date(v * 1000))) },
       ...lines.map((l) => ({
-        label: label(l.key),
+        label: l.name ?? label(l.key),
         stroke: css(l.color),
         width: 1.5,
         ...(l.dashed ? { dash: [6, 4] } : {}),
+        ...(l.stepped && uPlot.paths.stepped ? { paths: uPlot.paths.stepped({ align: 1 }) } : {}),
         spanGaps: false,
         points: { show: false },
-        value: (_u: uPlot, v: number | null) => fmt(v),
+        value: (_u: uPlot, v: number | null) => fmt(v, l.digits ?? 1),
       })),
     ],
     axes: [{ ...axis, values: timeTicks }, axis],
@@ -480,16 +489,110 @@ function drawChart(id: string, lines: Line[], series: Series, changes: StoredEve
 async function loadCharts(span: Span): Promise<void> {
   const cols = CHARTS.flatMap((c) => c.lines.map((l) => l.key)).join(',');
   try {
-    const [series, changes] = await Promise.all([
+    const [series, changes, solar] = await Promise.all([
       api<Series>(`/api/series?cols=${cols}&from=${span.from}&to=${span.to}`),
       api<StoredEvent[]>(`/api/events?kinds=setting_change&from=${span.from}&to=${span.to}`),
+      loadSolar(span),
     ]);
     if (span !== shown) return;
     for (const c of CHARTS) drawChart(c.id, c.lines, series, changes, span);
+    renderSolar(solar, series, changes, span);
   } catch (err) {
     if (span !== shown) return;
-    for (const c of CHARTS) $(c.id).replaceChildren(el('p', `Errore: ${(err as Error).message}`, 'empty'));
+    for (const id of [...CHARTS.map((c) => c.id), ...SOLAR_CHARTS]) $(id).replaceChildren(el('p', `Errore: ${(err as Error).message}`, 'empty'));
   }
+}
+
+// --- house and photovoltaic ----------------------------------------------------------------
+
+/** `GET /api/solar` (src/solaredge/sync.ts): quarters in Wh, battery state 0–1. */
+interface SolarAnswer {
+  status: { authorized: boolean; lastUpdate: number | null; lastError: string | null; callsThisMonth: number; monthlyCalls: number };
+  rows: SolarRow[];
+}
+
+const SOLAR_CHARTS = ['chart-solar', 'chart-battery'];
+
+/** null when the server does not read a photovoltaic system (404): the section stays hidden. */
+async function loadSolar(span: Span): Promise<SolarAnswer | null> {
+  const response = await fetch(`/api/solar?from=${span.from}&to=${span.to}`);
+  if (response.status === 404) return null;
+  const body = (await response.json()) as SolarAnswer & { error?: string };
+  if (!response.ok) throw new Error(body.error ?? response.statusText);
+  return body;
+}
+
+
+function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredEvent[], span: Span): void {
+  const section = $('solar-section');
+  section.hidden = solar === null;
+  if (solar === null) return;
+
+  const rows = solar.rows;
+  const quarters = rows.map((r) => r.ts);
+  const hp = heatPumpQuarters({ ts: series.ts, values: series.values['electricPower'] ?? [], resolution: series.resolution }, quarters);
+  const chartSeries = (values: Record<string, (number | null)[]>): Series => ({ ts: quarters, values, resolution: 'raw' });
+  drawChart(
+    'chart-solar',
+    [
+      { key: 'house', name: 'Consumo casa', color: '--house', stepped: true, digits: 2 },
+      { key: 'hp', name: 'Pompa di calore', color: '--hp', stepped: true, digits: 2 },
+      { key: 'pv', name: 'Produzione FV', color: '--pv', stepped: true, digits: 2 },
+    ],
+    chartSeries({ house: rows.map((r) => quarterKw(r.loadWh)), hp, pv: rows.map((r) => quarterKw(r.pvWh)) }),
+    changes,
+    span,
+  );
+  drawChart(
+    'chart-battery',
+    [{ key: 'soe', name: 'Batterie', color: '--battery', digits: 0 }],
+    chartSeries({ soe: rows.map((r) => (r.batterySoe === null ? null : r.batterySoe * 100)) }),
+    changes,
+    span,
+    [0, 100],
+  );
+
+  const t = solarTotals(rows, hp);
+  const pct = (part: number, whole: number) => (whole > 0 ? `${fmt((part / whole) * 100, 0)}%` : '—');
+
+  const cards: HTMLElement[] = [];
+  if (t.complete > 0) {
+    cards.push(
+      card('Consumo casa', withUnit(t.loadKwh, 'kWh'), `media ${withUnit(t.loadKwh / (t.complete / 4), 'kW', 2)}`),
+      card(
+        'Pompa di calore',
+        t.heatPump ? `≈ ${fmt(t.heatPump.kwh)} kWh` : '—',
+        t.heatPump ? `${pct(t.heatPump.kwh, t.heatPump.houseKwh)} del consumo della casa · dalla potenza letta sul bus` : 'nessuna lettura nei quarti d\'ora del periodo',
+      ),
+      card('Produzione fotovoltaico', withUnit(t.pvKwh, 'kWh'), t.pvKwh > 0 ? `usata in casa ${pct(t.pvKwh - t.exportKwh, t.pvKwh)}` : undefined),
+      card('Dalla rete', withUnit(t.importKwh, 'kWh'), `verso la rete ${withUnit(t.exportKwh, 'kWh')}`),
+      card('Autosufficienza', pct(t.loadKwh - t.importKwh, t.loadKwh), 'consumo coperto da fotovoltaico e batterie'),
+      card('Batterie', t.lastSoe === null ? '—' : `${fmt(t.lastSoe * 100, 0)}%`, `caricate ${fmt(t.chargeKwh)} · scaricate ${fmt(t.dischargeKwh)} kWh`),
+    );
+  }
+  $('solar-totals').replaceChildren(...cards);
+
+  const note = $('solar-note');
+  const parts: (string | HTMLElement)[] = [];
+  const st = solar.status;
+  if (!st.authorized) {
+    const link = el('a', 'autorizza l\'accesso a SolarEdge');
+    link.href = '/solaredge/authorize';
+    parts.push('Collegamento a SolarEdge non autorizzato: ', link, '. ');
+  }
+  const expected = Math.max(1, Math.floor((Math.min(span.to, nowSec()) - span.from) / QUARTER));
+  if (t.complete < expected * 0.9) {
+    parts.push(
+      t.complete === 0
+        ? 'Nessun dato del fotovoltaico nel periodo. '
+        : `Bilancio completo per il ${fmt(Math.min(1, t.complete / expected) * 100, 0)}% del periodo: i totali sono parziali. `,
+    );
+  }
+  if (st.lastUpdate !== null) {
+    parts.push(`I dati arrivano da SolarEdge ogni 2 ore circa (ultimo aggiornamento ${dateTime.format(new Date(st.lastUpdate * 1000))}).`);
+  }
+  if (st.lastError) parts.push(` Ultimo errore: ${st.lastError}.`);
+  note.replaceChildren(...parts);
 }
 
 // --- period --------------------------------------------------------------------------------
