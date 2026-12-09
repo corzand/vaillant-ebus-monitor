@@ -3,6 +3,8 @@
  * - a fake ebusd on port 8099 serves the simulator values under the catalog message names;
  * - on first start, 7 days of synthetic history are written to ./data/dev.db, with the retuning
  *   of 10 November (curve 0.4 → 0.2, setpoint 19.5 → 17.5) four days ago.
+ * - a synthetic photovoltaic system (SolarEdge table) over the same days; with fake credentials
+ *   and no token the app never calls SolarEdge, it only shows that the link is not authorized.
  * Delete ./data/dev.db to regenerate the history.
  */
 import { existsSync, mkdirSync } from 'node:fs';
@@ -16,6 +18,7 @@ import { runHourlyAggregation } from '../src/jobs/hourly.ts';
 import { runHourTotals } from '../src/report/period.ts';
 import { buildDailyReport } from '../src/report/build.ts';
 import { storeWeather } from '../src/weather/open-meteo.ts';
+import { storeQuarters } from '../src/solaredge/sync.ts';
 import { openDb, transaction } from '../src/store/db.ts';
 import { insertEvent } from '../src/store/queries.ts';
 import { Store } from '../src/store/store.ts';
@@ -26,6 +29,9 @@ const FAKE_PORT = 8099;
 const HISTORY_DAYS = 7;
 process.env['EBUSD_URL'] ??= `http://127.0.0.1:${FAKE_PORT}`;
 process.env['DB_PATH'] ??= './data/dev.db';
+process.env['SOLAREDGE_CLIENT_ID'] ??= 'dev';
+process.env['SOLAREDGE_CLIENT_SECRET'] ??= 'dev';
+process.env['SOLAREDGE_SITE_ID'] ??= '0';
 const dbPath = process.env['DB_PATH'];
 
 const now = Math.floor(Date.now() / 1000);
@@ -75,6 +81,43 @@ function seedHistory(): void {
   console.log(`Simulated history: ${HISTORY_DAYS} days in ${dbPath} (${hours} hourly aggregates, ${analysis.newCycles} cycles, ${dates.length} daily reports)`);
 }
 
+/**
+ * Winter photovoltaic quarters: ~8 kWh of production on a clear day, house load = 0.6 kW base,
+ * evening peak and the simulated heat pump, 10 kWh of batteries kept above a 10% reserve.
+ */
+function seedSolar(): void {
+  const db = openDb(dbPath);
+  if ((db.prepare('SELECT COUNT(*) AS n FROM solar').get() as { n: number }).n > 0) return db.close();
+  const capacity = 10_000;
+  let stored = capacity * 0.4;
+  const quarters = [];
+  for (let q = Math.floor(origin / 900) * 900; q < now - 900; q += 900) {
+    const hour = (new Date(q * 1000).getHours() + new Date(q * 1000).getMinutes() / 60);
+    const clear = 0.55 + 0.45 * Math.sin(Math.floor(q / 86_400) * 1.7) ** 2;
+    const pvW = hour > 8 && hour < 16.5 ? 2600 * clear * Math.sin(((hour - 8) / 8.5) * Math.PI) : 0;
+    const hpW = processValues(q, paramsAt(q, changeAt))['electricPower']! * 1000;
+    const loadW = 600 + (hour >= 19 && hour < 22 ? 900 : 0) + (hour >= 12 && hour < 13 ? 700 : 0) + hpW;
+    let batteryW = pvW - loadW; // > 0 charges, < 0 discharges
+    batteryW = batteryW > 0 ? Math.min(batteryW, 5000, ((capacity - stored) * 4)) : Math.max(batteryW, -5000, -((stored - capacity * 0.1) * 4));
+    stored += batteryW / 4;
+    const gridW = loadW - pvW + batteryW; // > 0 import, < 0 export
+    const wh = (w: number) => Math.round(w / 4);
+    quarters.push({
+      ts: q,
+      pvWh: wh(pvW),
+      importWh: wh(Math.max(gridW, 0)),
+      exportWh: wh(Math.max(-gridW, 0)),
+      chargeWh: wh(Math.max(batteryW, 0)),
+      dischargeWh: wh(Math.max(-batteryW, 0)),
+      batteryWh: Math.round(stored),
+      batterySoe: stored / capacity,
+    });
+  }
+  storeQuarters(db, quarters);
+  db.close();
+  console.log(`Simulated photovoltaic: ${quarters.length} quarters`);
+}
+
 async function startFakeEbusd(): Promise<void> {
   const fake = new FakeEbusd();
   const update = () => {
@@ -95,5 +138,6 @@ async function startFakeEbusd(): Promise<void> {
 }
 
 if (!existsSync(dbPath)) seedHistory();
+seedSolar();
 await startFakeEbusd();
 await import('../src/main.ts');
