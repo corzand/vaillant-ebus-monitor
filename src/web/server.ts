@@ -9,6 +9,7 @@ import { metricsOf, type Catalog } from '../catalog/types.ts';
 import type { Logger } from '../log.ts';
 import { buildPeriodSummary } from '../report/period.ts';
 import { buildToday } from '../report/today.ts';
+import { solarRows, type SolarSync } from '../solaredge/sync.ts';
 import type { Db } from '../store/db.ts';
 import { insertEvent, latestRow, listDailyReports, listEvents, seriesHourly, seriesRaw, type Series } from '../store/queries.ts';
 import type { Store } from '../store/store.ts';
@@ -33,12 +34,26 @@ export interface WebDeps {
    * Unset = only `remoteAuth` applies.
    */
   access?: { verify(token: string): Promise<string | null> };
+  /** SolarEdge photovoltaic data; unset = not configured. */
+  solar?: SolarSync;
 }
 
 /** Above this span, series come from the hourly aggregates (keeps charts fast on the phone and the Pi). */
 export const RAW_SERIES_MAX_SEC = 2 * 24 * 3600;
 const MAX_SPAN_SEC = 400 * 24 * 3600;
 const MAX_NOTE_LENGTH = 1000;
+
+/** A route answer that is not JSON: the OAuth redirect and its result page. */
+class RawResponse {
+  readonly status: number;
+  readonly headers: Record<string, string>;
+  readonly body: string;
+  constructor(status: number, headers: Record<string, string>, body = '') {
+    this.status = status;
+    this.headers = headers;
+    this.body = body;
+  }
+}
 
 class HttpError extends Error {
   readonly status: number;
@@ -91,6 +106,29 @@ export function createWebServer(deps: WebDeps): Server {
     },
     'GET /api/daily': (_req, url) => listDailyReports(deps.db, url.searchParams.get('from') ?? '0000-00-00', url.searchParams.get('to') ?? '9999-99-99'),
     'POST /api/notes': async (req) => addNote(deps, await readJson(req)),
+    // Photovoltaic quarters (Wh) with the derived house consumption, and the state of the SolarEdge link.
+    'GET /api/solar': (_req, url) => {
+      const solar = requireSolar(deps);
+      const { from, to } = span(url, 24 * 3600);
+      return { status: solar.status(nowSec()), rows: solarRows(deps.db, from, to) };
+    },
+    // Read-only consent to the SolarEdge cloud: the user logs in at SolarEdge and is sent back to the callback.
+    'GET /solaredge/authorize': () => new RawResponse(302, { location: requireSolar(deps).startAuthorization(nowSec()), 'cache-control': 'no-store' }),
+    'GET /solaredge/oauth/callback': async (_req, url) => {
+      const solar = requireSolar(deps);
+      const p = url.searchParams;
+      try {
+        await solar.completeAuthorization(
+          { code: p.get('code'), siteId: p.get('site_id'), externalId: p.get('external_id'), error: p.get('error') },
+          nowSec(),
+        );
+      } catch (err) {
+        deps.log('warn', 'solaredge authorization failed', { error: (err as Error).message });
+        return htmlPage(400, 'Autorizzazione SolarEdge non riuscita', (err as Error).message);
+      }
+      void solar.tick(nowSec(), true).then((r) => deps.log('info', 'solaredge first update', r));
+      return htmlPage(200, 'Autorizzazione SolarEdge riuscita', 'I dati del fotovoltaico arrivano tra poco. Puoi chiudere questa pagina.');
+    },
   };
 
   return createServer(async (req, res) => {
@@ -107,6 +145,11 @@ export function createWebServer(deps: WebDeps): Server {
     try {
       if (route) {
         const body = await route(req, url);
+        if (body instanceof RawResponse) {
+          res.writeHead(body.status, body.headers);
+          res.end(body.body);
+          return;
+        }
         const status = url.pathname.startsWith('/health') && !(body as { ok: boolean }).ok ? 503 : 200;
         sendJson(res, status, body);
       } else if (req.method === 'GET') {
@@ -196,6 +239,25 @@ function addNote(deps: WebDeps, body: unknown) {
   }
   const id = insertEvent(deps.db, 'note', when, { text: text.trim() });
   return { id, ts: when };
+}
+
+function requireSolar(deps: WebDeps): SolarSync {
+  if (!deps.solar) throw new HttpError(404, 'Fotovoltaico non configurato');
+  return deps.solar;
+}
+
+function nowSec(): UnixSeconds {
+  return Math.floor(Date.now() / 1000);
+}
+
+function htmlPage(status: number, title: string, text: string): RawResponse {
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  return new RawResponse(
+    status,
+    { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+    `<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>` +
+      `<body style="font-family:system-ui;max-width:40em;margin:3em auto;padding:0 1em"><h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="/">Torna alla dashboard</a></p></body></html>`,
+  );
 }
 
 /** `from`/`to` in Unix seconds; defaults to the last `defaultSec` seconds. */
