@@ -1,0 +1,69 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { heatPumpQuarters, quarterKw, solarTotals, type SolarRow } from '../../web/src/solar.ts';
+
+const Q = 1_796_828_400; // a quarter start
+const close = (actual: number | null | undefined, expected: number) => assert.ok(actual !== null && actual !== undefined && Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
+
+const row = (ts: number, r: Partial<SolarRow>): SolarRow => ({
+  ts,
+  pvWh: 0,
+  importWh: 0,
+  exportWh: 0,
+  chargeWh: 0,
+  dischargeWh: 0,
+  batteryWh: null,
+  batterySoe: null,
+  loadWh: 0,
+  ...r,
+});
+
+describe('dashboard: house and photovoltaic', () => {
+  it('averages minute readings on the quarter, with at least 8 of them', () => {
+    const ts = Array.from({ length: 15 }, (_, i) => Q + i * 60).concat([Q + 900, Q + 960]);
+    const values = ts.map((_, i) => (i < 15 ? (i < 5 ? 1 : 0.4) : 2));
+    const [first, second, third] = heatPumpQuarters({ ts, values, resolution: 'raw' }, [Q, Q + 900, Q + 1800]);
+    close(first, (5 * 1 + 10 * 0.4) / 15);
+    assert.equal(second, null, 'only 2 readings');
+    assert.equal(third, null);
+  });
+
+  it('skips missing readings when counting', () => {
+    const ts = Array.from({ length: 15 }, (_, i) => Q + i * 60);
+    const values = ts.map((_, i) => (i < 8 ? 0.5 : null));
+    assert.deepEqual(heatPumpQuarters({ ts, values, resolution: 'raw' }, [Q]), [0.5]);
+    assert.deepEqual(heatPumpQuarters({ ts, values: values.map((v, i) => (i === 0 ? null : v)), resolution: 'raw' }, [Q]), [null]);
+  });
+
+  it('spreads an hourly average on the four quarters of its hour', () => {
+    const hour = Math.floor(Q / 3600) * 3600;
+    const quarters = [hour, hour + 900, hour + 2700, hour + 3600];
+    assert.deepEqual(heatPumpQuarters({ ts: [hour], values: [0.6], resolution: 'hour' }, quarters), [0.6, 0.6, 0.6, null]);
+  });
+
+  it('turns quarter energy into average power', () => {
+    assert.equal(quarterKw(250), 1);
+    assert.equal(quarterKw(null), null);
+  });
+
+  it('totals only the quarters with a complete balance', () => {
+    const rows = [
+      row(Q, { pvWh: 100, importWh: 50, exportWh: 20, chargeWh: 30, dischargeWh: 0, loadWh: 100, batterySoe: 0.3 }),
+      row(Q + 900, { pvWh: null, importWh: 400, loadWh: null, batterySoe: 0.25 }),
+      row(Q + 1800, { pvWh: 0, importWh: 0, dischargeWh: 200, loadWh: 200, batterySoe: null }),
+    ];
+    const t = solarTotals(rows, [0.2, 1, null]);
+    assert.equal(t.complete, 2);
+    close(t.loadKwh, 0.3);
+    close(t.importKwh, 0.05);
+    close(t.dischargeKwh, 0.2);
+    assert.equal(t.lastSoe, 0.25);
+    // Heat pump only where it was read: 0.2 kW × ¼ h against the 0.1 kWh of that quarter.
+    close(t.heatPump?.kwh, 0.05);
+    close(t.heatPump?.houseKwh, 0.1);
+  });
+
+  it('has no heat-pump share without readings', () => {
+    assert.equal(solarTotals([row(Q, { loadWh: 100 })], [null]).heatPump, null);
+  });
+});
