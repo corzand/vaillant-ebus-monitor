@@ -16,6 +16,8 @@ import { Jobs } from './jobs/runner.ts';
 import { consoleLogger as log } from './log.ts';
 import { Heartbeat } from './monitor/heartbeat.ts';
 import { createNotifier } from './notify/notifier.ts';
+import { TokenFile } from './solaredge/client.ts';
+import { SolarSync } from './solaredge/sync.ts';
 import { openDb } from './store/db.ts';
 import { Store } from './store/store.ts';
 import { AccessVerifier } from './web/access-jwt.ts';
@@ -40,6 +42,9 @@ const heartbeat = new Heartbeat(
   notifier,
   log,
 );
+const solar = config.solarEdge
+  ? new SolarSync({ db, tokens: new TokenFile(config.solarEdge.tokenFile), notifier, log, config: config.solarEdge })
+  : undefined;
 const jobs = new Jobs({
   db,
   store,
@@ -50,6 +55,7 @@ const jobs = new Jobs({
   config,
   log,
   processKeys: metricsOf(catalog, 'process').map(([k]) => k),
+  ...(solar ? { solar } : {}),
   ...(config.clockSync.enabled
     ? {
         clockSync: new ClockSync({
@@ -96,6 +102,7 @@ const server = createWebServer({
   log,
   ...(config.remoteAuth ? { remoteAuth: config.remoteAuth } : {}),
   ...(config.access ? { access: new AccessVerifier(config.access.teamDomain, config.access.aud) } : {}),
+  ...(solar ? { solar } : {}),
 });
 
 acquisition.start();
@@ -111,6 +118,7 @@ server.listen(config.httpPort, () =>
     controllerClockSync: config.clockSync.enabled,
     restartTest: config.restartTest.enabled,
     modulationTest: config.modulationTest.enabled,
+    solarEdge: Boolean(solar),
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),
 );
