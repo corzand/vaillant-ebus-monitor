@@ -18,6 +18,11 @@
   --thermal: #c2255c;
   --modulation: #5c7cfa;
   --change: #868e96;
+  /* House and photovoltaic chart (validated with the dataviz palette checks, all pairs). */
+  --house: #7048e8;
+  --hp: #e8590c;
+  --pv: #1098ad;
+  --battery: #2f9e44;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -40,6 +45,10 @@
     --thermal: #f783ac;
     --modulation: #91a7ff;
     --change: #adb5bd;
+    --house: #9775fa;
+    --hp: #f76707;
+    --pv: #15aabf;
+    --battery: #40c057;
   }
 }
 

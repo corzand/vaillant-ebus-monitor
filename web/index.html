@@ -59,6 +59,17 @@
         <div id="chart-mod" class="chart"></div>
       </section>
 
+      <!-- Shown only when the server reads a SolarEdge system (GET /api/solar answers). -->
+      <section id="solar-section" aria-labelledby="solar-title" hidden>
+        <h2 id="solar-title">Casa e fotovoltaico</h2>
+        <div id="solar-totals" class="cards totals"></div>
+        <p id="solar-note" class="hint"></p>
+        <h3>Potenze medie per quarto d'ora (kW)</h3>
+        <div id="chart-solar" class="chart"></div>
+        <h3>Batterie, stato di carica (%)</h3>
+        <div id="chart-battery" class="chart"></div>
+      </section>
+
       <section aria-labelledby="days-title">
         <h2 id="days-title">Giorni</h2>
         <div id="days" class="table-wrap"></div>
