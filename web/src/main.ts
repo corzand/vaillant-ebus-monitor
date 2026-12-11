@@ -16,7 +16,7 @@ import {
   type Preset,
   type Span,
 } from './period';
-import { heatPumpQuarters, QUARTER, quarterKw, solarTotals, type SolarRow } from './solar';
+import { heatPumpQuarters, plugQuarters, QUARTER, quarterKw, solarTotals, type SolarRow } from './solar';
 import { withGaps, type DhwAnswer } from './dhw';
 
 // --- API types (mirror of the server answers) ------------------------------------------------
@@ -291,6 +291,17 @@ interface Line {
   digits?: number;
   /** Steps instead of slopes: for averages over an interval that starts at the timestamp. */
   stepped?: boolean;
+  /** Area under the line (to zero, or down to the series named in `fillTo`, for stacked areas). */
+  fill?: boolean;
+  fillTo?: string;
+  /** Values shown in the legend instead of the plotted ones (a stacked series shows its own share). */
+  legend?: readonly (number | null)[];
+}
+
+/** A colour variable with transparency, for areas: the variables hold #rrggbb values. */
+function withAlpha(hex: string, alpha: number): string {
+  const n = Number.parseInt(hex.replace('#', ''), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
 const CHARTS: { id: string; lines: Line[] }[] = [
@@ -478,11 +489,17 @@ function drawChart(id: string, lines: Line[], series: Series, changes: StoredEve
         width: 1.5,
         ...(l.dashed ? { dash: [6, 4] } : {}),
         ...(l.stepped && uPlot.paths.stepped ? { paths: uPlot.paths.stepped({ align: 1 }) } : {}),
+        ...(l.fill ? { fill: withAlpha(css(l.color), 0.45) } : {}),
         spanGaps: false,
         points: { show: false },
-        value: (_u: uPlot, v: number | null) => fmt(v, l.digits ?? 1),
+        value: (_u: uPlot, v: number | null, _si: number, i: number | null) => fmt(l.legend && i !== null ? (l.legend[i] ?? null) : v, l.digits ?? 1),
       })),
     ],
+    // A stacked area is filled only down to the series under it.
+    bands: lines.flatMap((l, i) => {
+      const below = l.fillTo === undefined ? -1 : lines.findIndex((other) => other.key === l.fillTo);
+      return below < 0 ? [] : [{ series: [i + 1, below + 1] as [number, number] }];
+    }),
     axes: [{ ...axis, values: timeTicks }, axis],
     plugins: [changeLines(changes), selectionLabel(), ...extra],
   };
@@ -501,7 +518,7 @@ async function loadCharts(span: Span): Promise<void> {
     ]);
     if (span !== shown) return;
     for (const c of CHARTS) drawChart(c.id, c.lines, series, changes, span);
-    renderSolar(solar, series, changes, span);
+    renderSolar(solar, series, changes, span, dhw);
     renderDhw(dhw, changes, span);
   } catch (err) {
     if (span !== shown) return;
@@ -529,7 +546,7 @@ async function loadSolar(span: Span): Promise<SolarAnswer | null> {
 }
 
 
-function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredEvent[], span: Span): void {
+function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredEvent[], span: Span, dhw: DhwAnswer | null): void {
   const section = $('solar-section');
   section.hidden = solar === null;
   if (solar === null) return;
@@ -537,18 +554,23 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
   const rows = solar.rows;
   const quarters = rows.map((r) => r.ts);
   const hp = heatPumpQuarters({ ts: series.ts, values: series.values['electricPower'] ?? [], resolution: series.resolution }, quarters);
+  const waterHeater = dhw ? plugQuarters(dhw.series, quarters) : null;
   const chartSeries = (values: Record<string, (number | null)[]>): Series => ({ ts: quarters, values, resolution: 'raw' });
-  drawChart(
-    'chart-solar',
-    [
-      { key: 'house', name: 'Consumo casa', color: '--house', stepped: true, digits: 2 },
-      { key: 'hp', name: 'Pompa di calore', color: '--hp', stepped: true, digits: 2 },
-      { key: 'pv', name: 'Produzione FV', color: '--pv', stepped: true, digits: 2 },
-    ],
-    chartSeries({ house: rows.map((r) => quarterKw(r.loadWh)), hp, pv: rows.map((r) => quarterKw(r.pvWh)) }),
-    changes,
-    span,
+  // The two heat pumps stacked (heating below, hot water on top); the house total as a neutral line
+  // above them, so the gap between line and stack is the rest of the house.
+  const lines: Line[] = [{ key: 'hp', name: 'aroTHERM (riscaldamento)', color: '--hp', stepped: true, digits: 2, fill: true }];
+  const values: Record<string, (number | null)[]> = { hp };
+  if (waterHeater) {
+    lines.push({ key: 'stack', name: 'aroSTOR (acqua calda)', color: '--dhw', stepped: true, digits: 2, fill: true, fillTo: 'hp', legend: waterHeater });
+    values['stack'] = hp.map((h, i) => (h === null || waterHeater[i] === null || waterHeater[i] === undefined ? null : h + waterHeater[i]!));
+  }
+  lines.push(
+    { key: 'house', name: 'Consumo casa', color: '--house', stepped: true, digits: 2 },
+    { key: 'pv', name: 'Produzione FV', color: '--pv', stepped: true, digits: 2 },
   );
+  values['house'] = rows.map((r) => quarterKw(r.loadWh));
+  values['pv'] = rows.map((r) => quarterKw(r.pvWh));
+  drawChart('chart-solar', lines, chartSeries(values), changes, span);
   drawChart(
     'chart-battery',
     [{ key: 'soe', name: 'Batterie', color: '--battery', digits: 0 }],
@@ -558,7 +580,7 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
     [0, 100],
   );
 
-  const t = solarTotals(rows, hp);
+  const t = solarTotals(rows, hp, waterHeater ?? []);
   const pct = (part: number, whole: number) => (whole > 0 ? `${fmt((part / whole) * 100, 0)}%` : '—');
 
   const cards: HTMLElement[] = [];
@@ -570,6 +592,15 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
         t.heatPump ? `≈ ${fmt(t.heatPump.kwh)} kWh` : '—',
         t.heatPump ? `${pct(t.heatPump.kwh, t.heatPump.houseKwh)} del consumo della casa · dalla potenza letta sul bus` : 'nessuna lettura nei quarti d\'ora del periodo',
       ),
+      ...(waterHeater
+        ? [
+            card(
+              'Acqua calda (aroSTOR)',
+              t.waterHeater ? `≈ ${fmt(t.waterHeater.kwh)} kWh` : '—',
+              t.waterHeater ? `${pct(t.waterHeater.kwh, t.waterHeater.houseKwh)} del consumo della casa · dalla presa` : 'nessuna lettura nei quarti d\'ora del periodo',
+            ),
+          ]
+        : []),
       card('Produzione fotovoltaico', withUnit(t.pvKwh, 'kWh'), t.pvKwh > 0 ? `usata in casa ${pct(t.pvKwh - t.exportKwh, t.pvKwh)}` : undefined),
       card('Dalla rete', withUnit(t.importKwh, 'kWh'), `verso la rete ${withUnit(t.exportKwh, 'kWh')}`),
       card('Autosufficienza', pct(t.loadKwh - t.importKwh, t.loadKwh), 'consumo coperto da fotovoltaico e batterie'),

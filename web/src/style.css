@@ -19,7 +19,8 @@
   --modulation: #5c7cfa;
   --change: #868e96;
   /* House and photovoltaic chart (validated with the dataviz palette checks, all pairs). */
-  --house: #7048e8;
+  /* House total: a neutral reference line above the stacked heat pumps. */
+  --house: #343a40;
   --hp: #e8590c;
   --pv: #1098ad;
   --battery: #2f9e44;
@@ -48,9 +49,9 @@
     --thermal: #f783ac;
     --modulation: #91a7ff;
     --change: #adb5bd;
-    --house: #9775fa;
+    --house: #dee2e6;
     --hp: #f76707;
-    --pv: #15aabf;
+    --pv: #12b886;
     --battery: #40c057;
     --dhw: #748ffc;
     --recirc: rgba(255, 169, 77, 0.35);
