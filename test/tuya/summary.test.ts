@@ -88,6 +88,12 @@ describe('PlugReader', () => {
   const config: PlugConfig = { host: 'h', port: 6668, deviceId: 'd', localKey: '0123456789abcdef', timeoutMs: 100 };
   const reading: PlugReading = { powerW: 485.8, voltageV: 233.9, currentA: 2.281 };
 
+  /** A clock moved only by the fake sleeps and by each failed attempt (its timeout). */
+  const fakeTime = () => {
+    let t = 0;
+    return { clock: () => t, sleep: async (ms: number) => void (t += ms), spend: (ms: number) => void (t += ms) };
+  };
+
   beforeEach(() => {
     db = openDb(join(mkdtempSync(join(tmpdir(), 'pdc-plug-')), 'p.db'));
     lines = [];
@@ -106,16 +112,19 @@ describe('PlugReader', () => {
 
   it('leaves a gap on failure, logs the first failure and the recovery only', async () => {
     let fail = true;
+    const time = fakeTime();
     const reader = new PlugReader(
       db,
       DHW_DEVICE,
       config,
       log,
       async () => {
+        time.spend(100);
         if (fail) throw new Error('no answer');
         return reading;
       },
-      async () => {},
+      time.sleep,
+      time.clock,
     );
     for (let i = 0; i < 5; i++) await reader.tick(T0 + i * 60);
     assert.equal(reader.status().failuresInARow, 5);
@@ -125,12 +134,6 @@ describe('PlugReader', () => {
     assert.deepEqual(lines, ['warn plug reading failed', 'info plug answering again']);
     assert.equal(plugRows(db, DHW_DEVICE, 0, T0 + 600).length, 1);
   });
-
-  /** A clock moved only by the fake sleeps and by each failed attempt (its timeout). */
-  const fakeTime = () => {
-    let t = 0;
-    return { clock: () => t, sleep: async (ms: number) => void (t += ms), spend: (ms: number) => void (t += ms) };
-  };
 
   it('tries again every 2 s within the minute and stores the reading at the time it came', async () => {
     const time = fakeTime();
