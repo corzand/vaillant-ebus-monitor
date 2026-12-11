@@ -70,6 +70,15 @@
         <div id="chart-battery" class="chart"></div>
       </section>
 
+      <!-- Shown only when the server reads the water-heater plug (GET /api/dhw answers). -->
+      <section id="dhw-section" aria-labelledby="dhw-title" hidden>
+        <h2 id="dhw-title">Acqua calda (aroSTOR)</h2>
+        <div id="dhw-totals" class="cards totals"></div>
+        <p id="dhw-note" class="hint"></p>
+        <h3 id="dhw-chart-title">Potenza assorbita (W)</h3>
+        <div id="chart-dhw" class="chart"></div>
+      </section>
+
       <section aria-labelledby="days-title">
         <h2 id="days-title">Giorni</h2>
         <div id="days" class="table-wrap"></div>

@@ -23,6 +23,7 @@
   --hp: #e8590c;
   --pv: #1098ad;
   --battery: #2f9e44;
+  --dhw: #3b5bdb;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -49,6 +50,7 @@
     --hp: #f76707;
     --pv: #15aabf;
     --battery: #40c057;
+    --dhw: #748ffc;
   }
 }
 
