@@ -15,6 +15,11 @@ export interface DhwAnswer {
     standbyW: number | null;
   };
   series: { resolution: 'raw' | 'quarter'; ts: number[]; powerW: number[] };
+  /** null without the recirculation-pump plug. */
+  recirc: {
+    status: DhwAnswer['status'];
+    summary: { starts: number; sec: number; kwh: number; runs: { start: number; end: number }[] };
+  } | null;
 }
 
 /**
