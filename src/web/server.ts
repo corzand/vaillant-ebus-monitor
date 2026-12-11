@@ -10,6 +10,8 @@ import type { Logger } from '../log.ts';
 import { buildPeriodSummary } from '../report/period.ts';
 import { buildToday } from '../report/today.ts';
 import { solarRows, type SolarSync } from '../solaredge/sync.ts';
+import { DHW_DEVICE, plugRows, type PlugReader } from '../tuya/reader.ts';
+import { quarterAverages, summarizeDhw } from '../tuya/summary.ts';
 import type { Db } from '../store/db.ts';
 import { insertEvent, latestRow, listDailyReports, listEvents, seriesHourly, seriesRaw, type Series } from '../store/queries.ts';
 import type { Store } from '../store/store.ts';
@@ -36,6 +38,8 @@ export interface WebDeps {
   access?: { verify(token: string): Promise<string | null> };
   /** SolarEdge photovoltaic data; unset = not configured. */
   solar?: SolarSync;
+  /** Water-heater plug; unset = not configured. */
+  dhwPlug?: PlugReader;
 }
 
 /** Above this span, series come from the hourly aggregates (keeps charts fast on the phone and the Pi). */
@@ -111,6 +115,17 @@ export function createWebServer(deps: WebDeps): Server {
       const solar = requireSolar(deps);
       const { from, to } = span(url, 24 * 3600);
       return { status: solar.status(nowSec()), rows: solarRows(deps.db, from, to) };
+    },
+    // Water heater (aroSTOR) from its plug: totals of the period and power, per minute up to two days, per quarter beyond.
+    'GET /api/dhw': (_req, url) => {
+      if (!deps.dhwPlug) throw new HttpError(404, 'Presa dell\'acqua calda non configurata');
+      const { from, to } = span(url, 24 * 3600);
+      const rows = plugRows(deps.db, DHW_DEVICE, from, to);
+      const series =
+        to - from > RAW_SERIES_MAX_SEC
+          ? (({ ts, avgW }) => ({ resolution: 'quarter' as const, ts, powerW: avgW }))(quarterAverages(rows))
+          : { resolution: 'raw' as const, ts: rows.map((r) => r.ts), powerW: rows.map((r) => r.powerW) };
+      return { status: deps.dhwPlug.status(), summary: summarizeDhw(rows, from, Math.min(to, nowSec())), series };
     },
     // Read-only consent to the SolarEdge cloud: the user logs in at SolarEdge and is sent back to the callback.
     'GET /solaredge/authorize': () => new RawResponse(302, { location: requireSolar(deps).startAuthorization(nowSec()), 'cache-control': 'no-store' }),

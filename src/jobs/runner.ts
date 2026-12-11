@@ -10,6 +10,7 @@ import type { Logger } from '../log.ts';
 import { downtimeBeforeStart, formatTime, type Heartbeat } from '../monitor/heartbeat.ts';
 import type { Notifier } from '../notify/notifier.ts';
 import type { SolarSync } from '../solaredge/sync.ts';
+import { runPlugRetention, type PlugReader } from '../tuya/reader.ts';
 import { buildDailyReport } from '../report/build.ts';
 import { anomalyLabel, formatDailyReport } from '../report/format.ts';
 import { runHourTotals } from '../report/period.ts';
@@ -44,6 +45,8 @@ export interface JobDeps {
   modulationTest?: ModulationTest;
   /** Present only when the SolarEdge settings are there. */
   solar?: SolarSync;
+  /** Present only when the water-heater plug settings are there. */
+  dhwPlug?: PlugReader;
 }
 
 /** Periodic jobs. Each one is skipped while the clock is not synchronised and never throws. */
@@ -68,6 +71,7 @@ export class Jobs {
       everyMinutes(5, 2, () => void this.modulationTest()),
       // Every hour, but SolarSync updates only every SOLAREDGE_INTERVAL_MIN (credits are limited).
       hourlyAt(37, () => void this.solar()),
+      everyMinutes(1, 0, () => void this.dhwPlug()),
     );
     void this.startup();
   }
@@ -150,7 +154,7 @@ export class Jobs {
   retention(): void {
     const now = this.now();
     if (now === null) return;
-    const deleted = runRetention(this.d.db, now, this.d.config.rawRetentionDays);
+    const deleted = runRetention(this.d.db, now, this.d.config.rawRetentionDays) + runPlugRetention(this.d.db, now, this.d.config.rawRetentionDays);
     if (deleted > 0) this.d.log('info', 'old minute readings deleted', { deleted });
   }
 
@@ -189,6 +193,13 @@ export class Jobs {
     } catch (err) {
       this.d.log('error', 'modulation test failed', { error: (err as Error).message });
     }
+  }
+
+  /** One reading of the water-heater plug (only with the TUYA_PLUG_* settings). */
+  async dhwPlug(): Promise<void> {
+    const now = this.now();
+    if (!this.d.dhwPlug || now === null) return;
+    await this.d.dhwPlug.tick(now);
   }
 
   /** Photovoltaic quarters from the SolarEdge cloud (read only), when due. Not run at start-up. */

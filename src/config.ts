@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import type { MailConfig } from './notify/notifier.ts';
 import type { SolarEdgeConfig } from './solaredge/sync.ts';
+import type { PlugConfig } from './tuya/plug.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
 
 export interface Config {
@@ -43,6 +44,8 @@ export interface Config {
   access: { teamDomain: string; aud: string } | undefined;
   /** SolarEdge photovoltaic data from the cloud API (read only); unset = not read. */
   solarEdge: (SolarEdgeConfig & { tokenFile: string }) | undefined;
+  /** Tuya power-monitoring plug of the water heater, read on the LAN (read only); unset = not read. */
+  dhwPlug: PlugConfig | undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -76,7 +79,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     restartTest: { enabled: env['RESTART_TEST'] === 'on' },
     modulationTest: { enabled: env['MODULATION_TEST'] === 'on' },
     solarEdge: solarEdgeConfig(env),
+    dhwPlug: dhwPlugConfig(env),
   };
+}
+
+function dhwPlugConfig(env: NodeJS.ProcessEnv): Config['dhwPlug'] {
+  const host = env['TUYA_PLUG_HOST'];
+  const deviceId = env['TUYA_PLUG_ID'];
+  const localKey = env['TUYA_PLUG_KEY'];
+  if (!host && !deviceId && !localKey) return undefined;
+  if (!host || !deviceId || !localKey) throw new Error('TUYA_PLUG_HOST, TUYA_PLUG_ID and TUYA_PLUG_KEY go together');
+  if (Buffer.byteLength(localKey) !== 16) throw new Error('TUYA_PLUG_KEY must be 16 characters');
+  return { host, port: int(env, 'TUYA_PLUG_PORT', 6668), deviceId, localKey, timeoutMs: int(env, 'TUYA_PLUG_TIMEOUT_MS', 5000) };
 }
 
 function solarEdgeConfig(env: NodeJS.ProcessEnv): Config['solarEdge'] {

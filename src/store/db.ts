@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS solar (
   pv_wh REAL, import_wh REAL, export_wh REAL, charge_wh REAL, discharge_wh REAL,
   battery_wh REAL, battery_soe REAL
 );
+-- Power-monitoring plugs (src/tuya/), one row per minute and plug: the water heater is device 'dhw'.
+CREATE TABLE IF NOT EXISTS plug (
+  device TEXT NOT NULL, ts INTEGER NOT NULL,
+  power_w REAL NOT NULL, voltage_v REAL, current_a REAL,
+  PRIMARY KEY (device, ts)
+) WITHOUT ROWID;
 `;
 // hour_totals (sums of each hour for the period totals) is created and versioned by src/report/period.ts.
 
