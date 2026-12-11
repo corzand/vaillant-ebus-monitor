@@ -126,37 +126,57 @@ describe('PlugReader', () => {
     assert.equal(plugRows(db, DHW_DEVICE, 0, T0 + 600).length, 1);
   });
 
-  it('tries again within the minute and stores the reading at the time it came', async () => {
+  /** A clock moved only by the fake sleeps and by each failed attempt (its timeout). */
+  const fakeTime = () => {
+    let t = 0;
+    return { clock: () => t, sleep: async (ms: number) => void (t += ms), spend: (ms: number) => void (t += ms) };
+  };
+
+  it('tries again every 2 s within the minute and stores the reading at the time it came', async () => {
+    const time = fakeTime();
     let calls = 0;
-    const waits: number[] = [];
     const reader = new PlugReader(
       db,
       DHW_DEVICE,
-      config,
+      { ...config, timeoutMs: 3000 },
       log,
       async () => {
-        if (++calls < 3) throw new Error('timeout');
+        if (++calls < 4) {
+          time.spend(3000); // a failed attempt waits for its timeout
+          throw new Error('timeout');
+        }
         return reading;
       },
-      async (ms) => void waits.push(ms),
+      time.sleep,
+      time.clock,
     );
     await reader.tick(T0);
-    assert.equal(calls, 3);
-    assert.deepEqual(waits, [10_000, 10_000]);
-    // Two failed attempts of up to 0.1 s + 10 s each: the reading is stamped about 20 s later.
-    assert.deepEqual(plugRows(db, DHW_DEVICE, T0, T0 + 60), [{ ts: T0 + 20, powerW: 485.8 }]);
+    assert.equal(calls, 4);
+    // Three failures of 3 s + 2 s each: the reading comes 15 s into the minute.
+    assert.deepEqual(plugRows(db, DHW_DEVICE, T0, T0 + 60), [{ ts: T0 + 15, powerW: 485.8 }]);
     assert.equal(reader.status().failuresInARow, 0);
     assert.deepEqual(lines, []);
   });
 
-  it('gives up after three attempts: one failure for the minute', async () => {
+  it('gives up before the next minute: one failure for the minute', async () => {
+    const time = fakeTime();
     let calls = 0;
-    const reader = new PlugReader(db, DHW_DEVICE, config, log, async () => {
-      calls++;
-      throw new Error('timeout');
-    }, async () => {});
+    const reader = new PlugReader(
+      db,
+      DHW_DEVICE,
+      { ...config, timeoutMs: 3000 },
+      log,
+      async () => {
+        calls++;
+        time.spend(3000);
+        throw new Error('timeout');
+      },
+      time.sleep,
+      time.clock,
+    );
     await reader.tick(T0);
-    assert.equal(calls, 3);
+    assert.equal(calls, 10); // 10 × (3 s + 2 s) = 50 s
+    assert.ok(time.clock() <= 50_000);
     assert.equal(reader.status().failuresInARow, 1);
     assert.equal(plugRows(db, DHW_DEVICE, 0, T0 + 60).length, 0);
   });

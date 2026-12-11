@@ -16,15 +16,19 @@ export interface PlugStatus {
   lastError: string | null;
 }
 
-/** Attempts per minute and the wait between them: 3 × (5 s timeout + 10 s) stays inside the minute. */
-export const ATTEMPTS = 3;
-export const RETRY_DELAY_MS = 10_000;
+/**
+ * Retries within the minute: a new attempt 2 s after a failed one, until one succeeds or 50 s have
+ * passed (the next minute starts a new reading). Failures at the edge of WiFi coverage are random,
+ * so short regular retries do better than a growing backoff.
+ */
+export const RETRY_DELAY_MS = 2_000;
+export const READ_WINDOW_MS = 50_000;
 
 /**
  * Reads one plug once a minute and stores one row. Read only: the request names only
  * the plug's read-only data points (src/tuya/protocol.ts). A plug at the edge of WiFi coverage
- * often misses one connection, so a failed reading is tried again twice within the minute; if all
- * attempts fail the minute is a gap (the plug keeps no history that could fill it later).
+ * often misses a connection, so a failed reading is tried again within the minute; if all attempts
+ * fail the minute is a gap (the plug keeps no history that could fill it later).
  */
 export class PlugReader {
   readonly device: PlugDevice;
@@ -33,6 +37,7 @@ export class PlugReader {
   private readonly log: Logger;
   private readonly read: (config: PlugConfig, now: number) => Promise<PlugReading>;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly clock: () => number;
   private state: PlugStatus = { lastReadingTs: null, lastReading: null, failuresInARow: 0, lastError: null };
   private running = false;
 
@@ -43,6 +48,7 @@ export class PlugReader {
     log: Logger,
     read = readPlug,
     sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    clock = () => Date.now(),
   ) {
     this.device = device;
     this.db = db;
@@ -50,22 +56,24 @@ export class PlugReader {
     this.log = log;
     this.read = read;
     this.sleep = sleep;
+    this.clock = clock;
   }
 
   async tick(now: UnixSeconds): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {
-      let reading: PlugReading | undefined;
+      const started = this.clock();
+      let reading: PlugReading;
       let ts = now;
-      for (let attempt = 1; ; attempt++) {
+      for (;;) {
         try {
           reading = await this.read(this.config, ts);
           break;
         } catch (err) {
-          if (attempt >= ATTEMPTS) throw err;
+          if (this.clock() - started + RETRY_DELAY_MS + this.config.timeoutMs > READ_WINDOW_MS) throw err;
           await this.sleep(RETRY_DELAY_MS);
-          ts = now + Math.round((attempt * (RETRY_DELAY_MS + this.config.timeoutMs)) / 1000);
+          ts = now + Math.round((this.clock() - started) / 1000);
         }
       }
       storePlugReading(this.db, this.device, ts, reading);
