@@ -16,7 +16,7 @@ import {
   type Preset,
   type Span,
 } from './period';
-import { heatPumpQuarters, plugQuarters, QUARTER, quarterKw, solarTotals, type SolarRow } from './solar';
+import { bucketSeconds, heatPumpQuarters, houseStack, plugQuarters, QUARTER, quarterKw, solarTotals, type SolarRow } from './solar';
 import { withGaps, type DhwAnswer } from './dhw';
 
 // --- API types (mirror of the server answers) ------------------------------------------------
@@ -291,9 +291,10 @@ interface Line {
   digits?: number;
   /** Steps instead of slopes: for averages over an interval that starts at the timestamp. */
   stepped?: boolean;
-  /** Area under the line (to zero, or down to the series named in `fillTo`, for stacked areas). */
+  /** Area under the line, down to zero. */
   fill?: boolean;
-  fillTo?: string;
+  /** Bars from zero, starting at each timestamp and as wide as the step between timestamps. */
+  bars?: boolean;
   /** Values shown in the legend instead of the plotted ones (a stacked series shows its own share). */
   legend?: readonly (number | null)[];
 }
@@ -489,17 +490,13 @@ function drawChart(id: string, lines: Line[], series: Series, changes: StoredEve
         width: 1.5,
         ...(l.dashed ? { dash: [6, 4] } : {}),
         ...(l.stepped && uPlot.paths.stepped ? { paths: uPlot.paths.stepped({ align: 1 }) } : {}),
+        ...(l.bars && uPlot.paths.bars ? { paths: uPlot.paths.bars({ align: 1, size: [1, Infinity], gap: 1 }), fill: withAlpha(css(l.color), 0.9), width: 0 } : {}),
         ...(l.fill ? { fill: withAlpha(css(l.color), 0.45) } : {}),
         spanGaps: false,
         points: { show: false },
         value: (_u: uPlot, v: number | null, _si: number, i: number | null) => fmt(l.legend && i !== null ? (l.legend[i] ?? null) : v, l.digits ?? 1),
       })),
     ],
-    // A stacked area is filled only down to the series under it.
-    bands: lines.flatMap((l, i) => {
-      const below = l.fillTo === undefined ? -1 : lines.findIndex((other) => other.key === l.fillTo);
-      return below < 0 ? [] : [{ series: [i + 1, below + 1] as [number, number] }];
-    }),
     axes: [{ ...axis, values: timeTicks }, axis],
     plugins: [changeLines(changes), selectionLabel(), ...extra],
   };
@@ -556,21 +553,35 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
   const hp = heatPumpQuarters({ ts: series.ts, values: series.values['electricPower'] ?? [], resolution: series.resolution }, quarters);
   const waterHeater = dhw ? plugQuarters(dhw.series, quarters) : null;
   const chartSeries = (values: Record<string, (number | null)[]>): Series => ({ ts: quarters, values, resolution: 'raw' });
-  // The two heat pumps stacked (heating below, hot water on top); the house total as a neutral line
-  // above them, so the gap between line and stack is the rest of the house.
-  const lines: Line[] = [{ key: 'hp', name: 'aroTHERM (riscaldamento)', color: '--hp', stepped: true, digits: 2, fill: true }];
-  const values: Record<string, (number | null)[]> = { hp };
-  if (waterHeater) {
-    lines.push({ key: 'stack', name: 'aroSTOR (acqua calda)', color: '--dhw', stepped: true, digits: 2, fill: true, fillTo: 'hp', legend: waterHeater });
-    values['stack'] = hp.map((h, i) => (h === null || waterHeater[i] === null || waterHeater[i] === undefined ? null : h + waterHeater[i]!));
-  }
-  lines.push(
-    { key: 'house', name: 'Consumo casa', color: '--house', stepped: true, digits: 2 },
-    { key: 'pv', name: 'Produzione FV', color: '--pv', stepped: true, digits: 2 },
+  // The house consumption as stacked bars: heating heat pump, hot-water heat pump, rest of the house.
+  // Each bar is drawn from zero to its running total, the tallest first, so each covers the one under it.
+  const bucket = bucketSeconds(Math.min(span.to, nowSec()) - span.from);
+  const stack = houseStack(
+    quarters,
+    rows.map((r) => quarterKw(r.loadWh)),
+    hp,
+    waterHeater ?? [],
+    rows.map((r) => quarterKw(r.pvWh)),
+    bucket,
   );
-  values['house'] = rows.map((r) => quarterKw(r.loadWh));
-  values['pv'] = rows.map((r) => quarterKw(r.pvWh));
-  drawChart('chart-solar', lines, chartSeries(values), changes, span);
+  const sum = (...parts: number[][]) => stack.ts.map((_, i) => parts.reduce((a, p) => a + p[i]!, 0));
+  $('solar-chart-title').textContent = `Consumi e produzione, media ${bucket === QUARTER ? 'per quarto d\'ora' : bucket === 3600 ? 'oraria' : 'giornaliera'} (kW)`;
+  drawChart(
+    'chart-solar',
+    [
+      { key: 'rest', name: 'Resto della casa', color: '--rest', bars: true, digits: 2, legend: stack.rest },
+      ...(waterHeater ? [{ key: 'hotWater', name: 'aroSTOR (acqua calda)', color: '--dhw', bars: true, digits: 2, legend: stack.hotWater }] : []),
+      { key: 'heating', name: 'aroTHERM (riscaldamento)', color: '--hp', bars: true, digits: 2 },
+      { key: 'pv', name: 'Produzione FV', color: '--pv', stepped: true, digits: 2 },
+    ],
+    {
+      ts: stack.ts,
+      values: { rest: sum(stack.heating, stack.hotWater, stack.rest), hotWater: sum(stack.heating, stack.hotWater), heating: stack.heating, pv: stack.pv },
+      resolution: 'raw',
+    },
+    changes,
+    span,
+  );
   drawChart(
     'chart-battery',
     [{ key: 'soe', name: 'Batterie', color: '--battery', digits: 0 }],
@@ -597,7 +608,9 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
             card(
               'Acqua calda (aroSTOR)',
               t.waterHeater ? `≈ ${fmt(t.waterHeater.kwh)} kWh` : '—',
-              t.waterHeater ? `${pct(t.waterHeater.kwh, t.waterHeater.houseKwh)} del consumo della casa · dalla presa` : 'nessuna lettura nei quarti d\'ora del periodo',
+              t.waterHeater
+                ? `${pct(t.waterHeater.kwh, t.waterHeater.houseKwh)} del consumo della casa${t.waterHeater.quarters < t.complete * 0.95 ? ` nelle ${fmt(t.waterHeater.quarters / 4, 0)} ore misurate` : ''} · dalla presa`
+                : 'nessuna lettura nei quarti d\'ora del periodo',
             ),
           ]
         : []),
