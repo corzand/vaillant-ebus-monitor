@@ -17,6 +17,7 @@ import {
   type Span,
 } from './period';
 import { heatPumpQuarters, QUARTER, quarterKw, solarTotals, type SolarRow } from './solar';
+import { withGaps, type DhwAnswer } from './dhw';
 
 // --- API types (mirror of the server answers) ------------------------------------------------
 
@@ -438,8 +439,11 @@ function onSelect(u: uPlot): void {
   });
 }
 
-/** `yRange` fixes the vertical scale (a percentage reads 0–100); default: fitted to the data. */
-function drawChart(id: string, lines: Line[], series: Series, changes: StoredEvent[], span: Span, yRange?: [number, number]): void {
+/**
+ * `yRange` fixes the vertical scale (a percentage reads 0–100); default: fitted to the data.
+ * `extra` adds plugins, e.g. bands behind the lines.
+ */
+function drawChart(id: string, lines: Line[], series: Series, changes: StoredEvent[], span: Span, yRange?: [number, number], extra: uPlot.Plugin[] = []): void {
   const container = $(id);
   plots.get(id)?.destroy();
   plots.delete(id);
@@ -480,7 +484,7 @@ function drawChart(id: string, lines: Line[], series: Series, changes: StoredEve
       })),
     ],
     axes: [{ ...axis, values: timeTicks }, axis],
-    plugins: [changeLines(changes), selectionLabel()],
+    plugins: [changeLines(changes), selectionLabel(), ...extra],
   };
   const data: uPlot.AlignedData = [series.ts, ...lines.map((l) => series.values[l.key] ?? [])];
   plots.set(id, new uPlot(opts, data, container));
@@ -489,14 +493,16 @@ function drawChart(id: string, lines: Line[], series: Series, changes: StoredEve
 async function loadCharts(span: Span): Promise<void> {
   const cols = CHARTS.flatMap((c) => c.lines.map((l) => l.key)).join(',');
   try {
-    const [series, changes, solar] = await Promise.all([
+    const [series, changes, solar, dhw] = await Promise.all([
       api<Series>(`/api/series?cols=${cols}&from=${span.from}&to=${span.to}`),
       api<StoredEvent[]>(`/api/events?kinds=setting_change&from=${span.from}&to=${span.to}`),
       loadSolar(span),
+      loadDhw(span),
     ]);
     if (span !== shown) return;
     for (const c of CHARTS) drawChart(c.id, c.lines, series, changes, span);
     renderSolar(solar, series, changes, span);
+    renderDhw(dhw, changes, span);
   } catch (err) {
     if (span !== shown) return;
     for (const id of [...CHARTS.map((c) => c.id), ...SOLAR_CHARTS]) $(id).replaceChildren(el('p', `Errore: ${(err as Error).message}`, 'empty'));
@@ -511,7 +517,7 @@ interface SolarAnswer {
   rows: SolarRow[];
 }
 
-const SOLAR_CHARTS = ['chart-solar', 'chart-battery'];
+const SOLAR_CHARTS = ['chart-solar', 'chart-battery', 'chart-dhw'];
 
 /** null when the server does not read a photovoltaic system (404): the section stays hidden. */
 async function loadSolar(span: Span): Promise<SolarAnswer | null> {
@@ -593,6 +599,101 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
   }
   if (st.lastError) parts.push(` Ultimo errore: ${st.lastError}.`);
   note.replaceChildren(...parts);
+}
+
+// --- water heater (aroSTOR) ----------------------------------------------------------------
+
+/** null when the server does not read the water-heater plug (404): the section stays hidden. */
+async function loadDhw(span: Span): Promise<DhwAnswer | null> {
+  const response = await fetch(`/api/dhw?from=${span.from}&to=${span.to}`);
+  if (response.status === 404) return null;
+  const body = (await response.json()) as DhwAnswer & { error?: string };
+  if (!response.ok) throw new Error(body.error ?? response.statusText);
+  return body;
+}
+
+function renderDhw(dhw: DhwAnswer | null, changes: StoredEvent[], span: Span): void {
+  $('dhw-section').hidden = dhw === null;
+  if (dhw === null) return;
+  const { summary: s, status, series } = dhw;
+  const quarter = series.resolution === 'quarter';
+  $('dhw-chart-title').textContent = quarter ? 'Potenza assorbita, media per quarto d\'ora (W)' : 'Potenza assorbita (W)';
+  const gapped = withGaps(series.ts, series.powerW, quarter ? 1800 : 180);
+  const runs = dhw.recirc?.summary.runs ?? [];
+  drawChart(
+    'chart-dhw',
+    [{ key: 'power', name: 'aroSTOR', color: '--dhw', digits: 0, ...(quarter ? { stepped: true } : {}) }],
+    { ts: gapped.ts, values: { power: gapped.values }, resolution: 'raw' },
+    changes,
+    span,
+    undefined,
+    runs.length > 0 ? [bands(runs, css('--recirc'))] : [],
+  );
+  $('dhw-chart-note').hidden = runs.length === 0;
+
+  const days = (Math.min(span.to, nowSec()) - span.from) / 86_400;
+  const cy = s.cycles;
+  const cards = [
+    card('Energia', withUnit(s.kwh, 'kWh', s.kwh < 10 ? 2 : 1), days >= 1.5 ? `${fmt(s.kwh / days, 2)} kWh al giorno` : undefined),
+    card(
+      'Cicli del compressore',
+      String(cy.count),
+      cy.avgSec === null ? undefined : `durata media ${duration(cy.avgSec)} · più lungo ${duration(cy.maxSec)}`,
+    ),
+    card(
+      'Resistenza elettrica',
+      s.heater.starts === 0 ? 'mai accesa' : `${s.heater.starts} ${s.heater.starts === 1 ? 'accensione' : 'accensioni'}`,
+      s.heater.starts === 0 ? 'sopra 1,2 kW nel periodo' : `${duration(s.heater.sec)} · ≈ ${fmt(s.heater.kwh, 2)} kWh`,
+    ),
+    card('In attesa', withUnit(s.standbyW, 'W', 1), 'potenza a compressore fermo'),
+  ];
+  const recirc = dhw.recirc;
+  if (recirc) {
+    const r = recirc.summary;
+    const longest = r.runs.reduce((max, run) => Math.max(max, run.end - run.start), 0);
+    const energy = r.kwh < 0.1 ? `≈ ${fmt(r.kwh * 1000, 0)} Wh` : `≈ ${fmt(r.kwh, 2)} kWh`;
+    const details = r.starts === 0 ? ['nessun avvio nel periodo'] : [`${duration(r.sec)} in tutto`, energy];
+    // Past the 20-minute alert: warning colour plus a sign, never colour alone.
+    if (longest > 20 * 60) details.push(`⚠ il più lungo ${duration(longest)}`);
+    const recircCard = card('Ricircolo', `${r.starts} ${r.starts === 1 ? 'avvio' : 'avvii'}`, details.join(' · '));
+    if (longest > 20 * 60) recircCard.classList.add('warn');
+    cards.push(recircCard);
+  }
+  const last = status.lastReading;
+  if (last && status.lastReadingTs !== null) {
+    cards.push(card('Ultima lettura', withUnit(last.powerW, 'W', 0), `${at(status.lastReadingTs)} · ${fmt(last.voltageV, 1)} V`, last.powerW >= 150));
+  }
+  $('dhw-totals').replaceChildren(...cards);
+
+  const notes: string[] = [];
+  if (s.coverage < 0.9) notes.push(`Letture per il ${fmt(s.coverage * 100, 0)}% del periodo: i totali sono parziali.`);
+  if (status.failuresInARow > 0) notes.push(`La presa dell'aroSTOR non risponde da ${status.failuresInARow} ${status.failuresInARow === 1 ? 'minuto' : 'minuti'}${status.lastError ? ` (${status.lastError})` : ''}.`);
+  const rs = recirc?.status;
+  if (rs && rs.failuresInARow > 0) notes.push(`La presa del ricircolo non risponde da ${rs.failuresInARow} ${rs.failuresInARow === 1 ? 'minuto' : 'minuti'}.`);
+  $('dhw-note').textContent = notes.join(' ');
+}
+
+/** Translucent bands behind the series, one per interval (recirculation-pump runs). */
+function bands(intervals: readonly { start: number; end: number }[], fill: string): uPlot.Plugin {
+  return {
+    hooks: {
+      drawClear: [
+        (u: uPlot) => {
+          const { ctx } = u;
+          const { top, height } = u.bbox;
+          ctx.save();
+          ctx.fillStyle = fill;
+          for (const r of intervals) {
+            const x0 = Math.round(u.valToPos(r.start, 'x', true));
+            const x1 = Math.round(u.valToPos(r.end, 'x', true));
+            // At least 2 px, so that a 5-minute run stays visible over a whole week.
+            ctx.fillRect(x0, top, Math.max(2 * devicePixelRatio, x1 - x0), height);
+          }
+          ctx.restore();
+        },
+      ],
+    },
+  };
 }
 
 // --- period --------------------------------------------------------------------------------
@@ -861,6 +962,8 @@ function describe(e: StoredEvent): string {
       return e.tsEnd === null
         ? 'Prova di ripartenza: ZONE 1 su Spento, in corso'
         : `Prova di ripartenza: ZONE 1 su Spento${length}${d['restore'] === 'found' ? ', poi cambiata dal display' : ', poi di nuovo su Giorno'}`;
+    case 'recirc_long':
+      return e.tsEnd === null ? 'Ricircolo acceso oltre i 20 minuti, ancora acceso' : `Ricircolo acceso a lungo${length}`;
     case 'low_regime':
       return `Regime basso${length}, ${fmt(d['steadyKw'] as number, 1)} kW${d['afterDefrost'] ? ', dopo uno sbrinamento' : ''}`;
     case 'restart_test_done':

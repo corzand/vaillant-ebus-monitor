@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import type { MailConfig } from './notify/notifier.ts';
 import type { SolarEdgeConfig } from './solaredge/sync.ts';
+import type { PlugConfig } from './tuya/plug.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
 
 export interface Config {
@@ -43,6 +44,11 @@ export interface Config {
   access: { teamDomain: string; aud: string } | undefined;
   /** SolarEdge photovoltaic data from the cloud API (read only); unset = not read. */
   solarEdge: (SolarEdgeConfig & { tokenFile: string }) | undefined;
+  /**
+   * Tuya power-monitoring plugs read on the LAN (read only): the water heater (TUYA_DHW_*) and its
+   * recirculation pump (TUYA_RECIRC_*). A plug without settings is not read.
+   */
+  plugs: { dhw?: PlugConfig; recirc?: PlugConfig };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -76,7 +82,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     restartTest: { enabled: env['RESTART_TEST'] === 'on' },
     modulationTest: { enabled: env['MODULATION_TEST'] === 'on' },
     solarEdge: solarEdgeConfig(env),
+    plugs: {
+      ...optional('dhw', plugConfig(env, 'TUYA_DHW')),
+      ...optional('recirc', plugConfig(env, 'TUYA_RECIRC')),
+    },
   };
+}
+
+function plugConfig(env: NodeJS.ProcessEnv, prefix: string): PlugConfig | undefined {
+  const host = env[`${prefix}_HOST`];
+  const deviceId = env[`${prefix}_ID`];
+  const localKey = env[`${prefix}_KEY`];
+  if (!host && !deviceId && !localKey) return undefined;
+  if (!host || !deviceId || !localKey) throw new Error(`${prefix}_HOST, ${prefix}_ID and ${prefix}_KEY go together`);
+  if (Buffer.byteLength(localKey) !== 16) throw new Error(`${prefix}_KEY must be 16 characters`);
+  return { host, port: int(env, `${prefix}_PORT`, 6668), deviceId, localKey, timeoutMs: int(env, `${prefix}_TIMEOUT_MS`, 5000) };
+}
+
+function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
+  return (value === undefined ? {} : { [key]: value }) as { [P in K]?: V };
 }
 
 function solarEdgeConfig(env: NodeJS.ProcessEnv): Config['solarEdge'] {

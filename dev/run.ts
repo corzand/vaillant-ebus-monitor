@@ -5,6 +5,8 @@
  *   of 10 November (curve 0.4 → 0.2, setpoint 19.5 → 17.5) four days ago.
  * - a synthetic photovoltaic system (SolarEdge table) over the same days; with fake credentials
  *   and no token the app never calls SolarEdge, it only shows that the link is not authorized.
+ * - fake water-heater and recirculation-pump plugs (Tuya protocol) on ports 8098 and 8097, with 7 days
+ *   of minute readings; the pump is stuck on for 40 minutes once, to show the alert.
  * Delete ./data/dev.db to regenerate the history.
  */
 import { existsSync, mkdirSync } from 'node:fs';
@@ -19,6 +21,8 @@ import { runHourTotals } from '../src/report/period.ts';
 import { buildDailyReport } from '../src/report/build.ts';
 import { storeWeather } from '../src/weather/open-meteo.ts';
 import { storeQuarters } from '../src/solaredge/sync.ts';
+import { DHW_DEVICE, RECIRC_DEVICE, storePlugReading } from '../src/tuya/reader.ts';
+import { FakeTuyaPlug } from '../test/support/fake-tuya.ts';
 import { openDb, transaction } from '../src/store/db.ts';
 import { insertEvent } from '../src/store/queries.ts';
 import { Store } from '../src/store/store.ts';
@@ -32,6 +36,18 @@ process.env['DB_PATH'] ??= './data/dev.db';
 process.env['SOLAREDGE_CLIENT_ID'] ??= 'dev';
 process.env['SOLAREDGE_CLIENT_SECRET'] ??= 'dev';
 process.env['SOLAREDGE_SITE_ID'] ??= '0';
+const FAKE_PLUG_PORT = 8098;
+const FAKE_PUMP_PORT = 8097;
+const fakePlug = new FakeTuyaPlug();
+const fakePump = new FakeTuyaPlug('fedcba9876543210', 'bf00000000000000000def');
+process.env['TUYA_DHW_HOST'] ??= '127.0.0.1';
+process.env['TUYA_DHW_PORT'] ??= String(FAKE_PLUG_PORT);
+process.env['TUYA_DHW_ID'] ??= fakePlug.deviceId;
+process.env['TUYA_DHW_KEY'] ??= fakePlug.key.toString();
+process.env['TUYA_RECIRC_HOST'] ??= '127.0.0.1';
+process.env['TUYA_RECIRC_PORT'] ??= String(FAKE_PUMP_PORT);
+process.env['TUYA_RECIRC_ID'] ??= fakePump.deviceId;
+process.env['TUYA_RECIRC_KEY'] ??= fakePump.key.toString();
 const dbPath = process.env['DB_PATH'];
 
 const now = Math.floor(Date.now() / 1000);
@@ -118,6 +134,58 @@ function seedSolar(): void {
   console.log(`Simulated photovoltaic: ${quarters.length} quarters`);
 }
 
+/**
+ * Simulated water heater: two 50-minute compressor cycles a day (07:00 and 13:30) at ~480 W,
+ * 2 W in standby, and on Sundays the anti-legionella run with the 1.5 kW heater for 40 minutes.
+ */
+function waterHeaterW(ts: number): number {
+  const d = new Date(ts * 1000);
+  const minute = d.getHours() * 60 + d.getMinutes();
+  const inRun = (start: number, length: number) => minute >= start && minute < start + length;
+  if (d.getDay() === 0 && inRun(14 * 60 + 20, 40)) return 1980 + Math.sin(ts) * 20;
+  if (inRun(7 * 60, 50) || inRun(13 * 60 + 30, 50)) return 470 + ((minute % 50) / 50) * 40;
+  return 2.1;
+}
+
+/** Simulated recirculation pump: 5 minutes at 11 W at a few times of day; stuck on for 40 minutes on day 2. */
+function pumpW(ts: number): number {
+  if (ts >= origin + 86_400 + 9 * 3600 && ts < origin + 86_400 + 9 * 3600 + 2400) return 11;
+  const d = new Date(ts * 1000);
+  const minute = d.getHours() * 60 + d.getMinutes();
+  return [7 * 60 + 10, 8 * 60 + 25, 12 * 60 + 40, 19 * 60 + 5, 21 * 60 + 50].some((s) => minute >= s && minute < s + 5) ? 11 : 0;
+}
+
+function seedWaterHeater(): void {
+  const db = openDb(dbPath);
+  if ((db.prepare('SELECT COUNT(*) AS n FROM plug').get() as { n: number }).n > 0) return db.close();
+  transaction(db, () => {
+    for (let t = Math.floor(origin / 60) * 60; t < now - 60; t += 60) {
+      // A 25-minute hole on day 3: the plug out of WiFi reach.
+      if (t > origin + 3 * 86_400 && t < origin + 3 * 86_400 + 1500) continue;
+      const powerW = waterHeaterW(t);
+      storePlugReading(db, DHW_DEVICE, t, { powerW, voltageV: 233, currentA: powerW / 233 });
+      const pump = pumpW(t);
+      storePlugReading(db, RECIRC_DEVICE, t, { powerW: pump, voltageV: 235, currentA: pump / 235 });
+    }
+  });
+  db.close();
+}
+
+async function startFakePlug(): Promise<void> {
+  const update = () => {
+    const t = Math.floor(Date.now() / 1000);
+    const powerW = waterHeaterW(t);
+    fakePlug.dps = { '18': Math.round((powerW / 233) * 1000), '19': Math.round(powerW * 10), '20': 2330 };
+    const pump = pumpW(t);
+    fakePump.dps = { '18': Math.round((pump / 235) * 1000), '19': Math.round(pump * 10), '20': 2350 };
+  };
+  update();
+  setInterval(update, 10_000).unref();
+  await fakePlug.start(FAKE_PLUG_PORT);
+  await fakePump.start(FAKE_PUMP_PORT);
+  console.log(`Fake plugs on 127.0.0.1:${FAKE_PLUG_PORT} (water heater) and :${FAKE_PUMP_PORT} (recirculation)`);
+}
+
 async function startFakeEbusd(): Promise<void> {
   const fake = new FakeEbusd();
   const update = () => {
@@ -139,5 +207,7 @@ async function startFakeEbusd(): Promise<void> {
 
 if (!existsSync(dbPath)) seedHistory();
 seedSolar();
+seedWaterHeater();
+await startFakePlug();
 await startFakeEbusd();
 await import('../src/main.ts');

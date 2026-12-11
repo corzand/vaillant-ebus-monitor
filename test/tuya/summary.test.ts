@@ -1,0 +1,171 @@
+import { beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { silentLogger, type Logger } from '../../src/log.ts';
+import { openDb, type Db } from '../../src/store/db.ts';
+import type { PlugConfig, PlugReading } from '../../src/tuya/plug.ts';
+import { DHW_DEVICE, PlugReader, plugRows, runPlugRetention, storePlugReading } from '../../src/tuya/reader.ts';
+import { quarterAverages, runsAbove, summarizeDhw, type PlugRow } from '../../src/tuya/summary.ts';
+
+const T0 = 1_796_987_700; // a quarter start (1 996 653 × 900)
+const close = (actual: number | null | undefined, expected: number, eps = 1e-9) =>
+  assert.ok(actual !== null && actual !== undefined && Math.abs(actual - expected) < eps, `${actual} ≠ ${expected}`);
+
+/** One reading a minute from `start`, with the given powers. */
+const minutes = (start: number, powers: number[]): PlugRow[] => powers.map((powerW, i) => ({ ts: start + i * 60, powerW }));
+
+describe('water heater figures', () => {
+  it('integrates the energy: an hour at 500 W is 0.5 kWh', () => {
+    const rows = minutes(T0, Array(60).fill(500));
+    const s = summarizeDhw(rows, T0, T0 + 3600);
+    close(s.kwh, 0.5);
+    close(s.coverage, 1);
+  });
+
+  it('does not count gaps longer than 3 minutes, and says how much is covered', () => {
+    const rows = [...minutes(T0, Array(30).fill(600)), ...minutes(T0 + 2400, Array(20).fill(600))];
+    const s = summarizeDhw(rows, T0, T0 + 3600);
+    close(s.kwh, 0.5); // 50 readings × 1 min × 600 W
+    close(s.coverage, 50 / 60);
+  });
+
+  it('counts compressor cycles and their length; a short gap does not split a cycle', () => {
+    const powers = [2, 2, 480, 490, 500, 2, 2, 2, 510, 520, 2];
+    const rows = minutes(T0, powers).filter((r) => r.ts !== T0 + 3 * 60); // a missing minute inside the first cycle
+    const s = summarizeDhw(rows, T0, T0 + powers.length * 60);
+    assert.equal(s.cycles.count, 2);
+    assert.equal(s.cycles.avgSec, 150); // 180 s and 120 s
+    assert.equal(s.cycles.maxSec, 180);
+    assert.equal(s.standbyW, 2);
+  });
+
+  it('counts the immersion heater starts and its own energy', () => {
+    const powers = [500, 500, 2000, 2000, 2000, 500, 1500, 1500, 2];
+    const s = summarizeDhw(minutes(T0, powers), T0, T0 + powers.length * 60);
+    assert.equal(s.heater.starts, 2);
+    assert.equal(s.heater.sec, 5 * 60);
+    // 3 min at 2000 W with the compressor at 500 W → heater 1500 W; 2 min at 1500 W after it, compressor 500 W → 1000 W.
+    close(s.heater.kwh, (3 * 1500 + 2 * 1000) / 60 / 1000);
+    assert.equal(s.cycles.count, 1, 'compressor and heater are one running stretch');
+  });
+
+  it('keeps the compressor share for the whole of a long heater run', () => {
+    const powers = [500, ...Array(40).fill(2000), 2];
+    const s = summarizeDhw(minutes(T0, powers), T0, T0 + powers.length * 60);
+    close(s.heater.kwh, (40 * 1500) / 60 / 1000);
+  });
+
+  it('counts the whole power as heater when it starts without the compressor', () => {
+    const powers = [2, 1500, 1500, 2];
+    close(summarizeDhw(minutes(T0, powers), T0, T0 + 240).heater.kwh, (2 * 1500) / 60 / 1000);
+  });
+
+  it('ends a stretch at a long gap', () => {
+    const rows = [...minutes(T0, [500, 500]), ...minutes(T0 + 600, [500, 500])];
+    assert.equal(runsAbove(rows, 150, T0 + 720).length, 2);
+  });
+
+  it('gives empty figures without readings', () => {
+    const s = summarizeDhw([], T0, T0 + 3600);
+    assert.equal(s.kwh, 0);
+    assert.equal(s.coverage, 0);
+    assert.deepEqual(s.cycles, { count: 0, avgSec: null, maxSec: null });
+    assert.equal(s.standbyW, null);
+  });
+
+  it('averages per quarter for long spans', () => {
+    const q = quarterAverages(minutes(T0, [...Array(15).fill(100), ...Array(15).fill(300)]));
+    assert.deepEqual(q, { ts: [T0, T0 + 900], avgW: [100, 300], maxW: [100, 300] });
+  });
+});
+
+describe('PlugReader', () => {
+  let db: Db;
+  let lines: string[];
+  const log: Logger = (level, message) => void lines.push(`${level} ${message}`);
+  const config: PlugConfig = { host: 'h', port: 6668, deviceId: 'd', localKey: '0123456789abcdef', timeoutMs: 100 };
+  const reading: PlugReading = { powerW: 485.8, voltageV: 233.9, currentA: 2.281 };
+
+  beforeEach(() => {
+    db = openDb(join(mkdtempSync(join(tmpdir(), 'pdc-plug-')), 'p.db'));
+    lines = [];
+  });
+
+  it('stores one row per reading', async () => {
+    const reader = new PlugReader(db, DHW_DEVICE, config, log, async () => reading);
+    await reader.tick(T0);
+    await reader.tick(T0 + 60);
+    assert.deepEqual(plugRows(db, DHW_DEVICE, T0, T0 + 120), [
+      { ts: T0, powerW: 485.8 },
+      { ts: T0 + 60, powerW: 485.8 },
+    ]);
+    assert.deepEqual(reader.status(), { lastReadingTs: T0 + 60, lastReading: reading, failuresInARow: 0, lastError: null });
+  });
+
+  it('leaves a gap on failure, logs the first failure and the recovery only', async () => {
+    let fail = true;
+    const reader = new PlugReader(
+      db,
+      DHW_DEVICE,
+      config,
+      log,
+      async () => {
+        if (fail) throw new Error('no answer');
+        return reading;
+      },
+      async () => {},
+    );
+    for (let i = 0; i < 5; i++) await reader.tick(T0 + i * 60);
+    assert.equal(reader.status().failuresInARow, 5);
+    assert.equal(reader.status().lastError, 'no answer');
+    fail = false;
+    await reader.tick(T0 + 300);
+    assert.deepEqual(lines, ['warn plug reading failed', 'info plug answering again']);
+    assert.equal(plugRows(db, DHW_DEVICE, 0, T0 + 600).length, 1);
+  });
+
+  it('tries again within the minute and stores the reading at the time it came', async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const reader = new PlugReader(
+      db,
+      DHW_DEVICE,
+      config,
+      log,
+      async () => {
+        if (++calls < 3) throw new Error('timeout');
+        return reading;
+      },
+      async (ms) => void waits.push(ms),
+    );
+    await reader.tick(T0);
+    assert.equal(calls, 3);
+    assert.deepEqual(waits, [10_000, 10_000]);
+    // Two failed attempts of up to 0.1 s + 10 s each: the reading is stamped about 20 s later.
+    assert.deepEqual(plugRows(db, DHW_DEVICE, T0, T0 + 60), [{ ts: T0 + 20, powerW: 485.8 }]);
+    assert.equal(reader.status().failuresInARow, 0);
+    assert.deepEqual(lines, []);
+  });
+
+  it('gives up after three attempts: one failure for the minute', async () => {
+    let calls = 0;
+    const reader = new PlugReader(db, DHW_DEVICE, config, log, async () => {
+      calls++;
+      throw new Error('timeout');
+    }, async () => {});
+    await reader.tick(T0);
+    assert.equal(calls, 3);
+    assert.equal(reader.status().failuresInARow, 1);
+    assert.equal(plugRows(db, DHW_DEVICE, 0, T0 + 60).length, 0);
+  });
+
+  it('deletes readings older than the retention', () => {
+    storePlugReading(db, DHW_DEVICE, T0 - 400 * 86_400, reading);
+    storePlugReading(db, DHW_DEVICE, T0, reading);
+    assert.equal(runPlugRetention(db, T0, 395), 1);
+    assert.equal(plugRows(db, DHW_DEVICE, 0, T0 + 1).length, 1);
+    void silentLogger;
+  });
+});
