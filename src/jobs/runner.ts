@@ -45,8 +45,8 @@ export interface JobDeps {
   modulationTest?: ModulationTest;
   /** Present only when the SolarEdge settings are there. */
   solar?: SolarSync;
-  /** Present only when the water-heater plug settings are there. */
-  dhwPlug?: PlugReader;
+  /** The plugs with settings (water heater, recirculation pump). */
+  plugs?: readonly PlugReader[];
 }
 
 /** Periodic jobs. Each one is skipped while the clock is not synchronised and never throws. */
@@ -71,7 +71,7 @@ export class Jobs {
       everyMinutes(5, 2, () => void this.modulationTest()),
       // Every hour, but SolarSync updates only every SOLAREDGE_INTERVAL_MIN (credits are limited).
       hourlyAt(37, () => void this.solar()),
-      everyMinutes(1, 0, () => void this.dhwPlug()),
+      everyMinutes(1, 0, () => void this.plugs()),
     );
     void this.startup();
   }
@@ -195,11 +195,11 @@ export class Jobs {
     }
   }
 
-  /** One reading of the water-heater plug (only with the TUYA_PLUG_* settings). */
-  async dhwPlug(): Promise<void> {
+  /** One reading of each plug (only those with TUYA_DHW_* / TUYA_RECIRC_* settings). */
+  async plugs(): Promise<void> {
     const now = this.now();
-    if (!this.d.dhwPlug || now === null) return;
-    await this.d.dhwPlug.tick(now);
+    if (!this.d.plugs?.length || now === null) return;
+    await Promise.all(this.d.plugs.map((plug) => plug.tick(now)));
   }
 
   /** Photovoltaic quarters from the SolarEdge cloud (read only), when due. Not run at start-up. */

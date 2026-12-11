@@ -94,7 +94,7 @@ describe('PlugReader', () => {
   });
 
   it('stores one row per reading', async () => {
-    const reader = new PlugReader(db, config, log, async () => reading);
+    const reader = new PlugReader(db, DHW_DEVICE, config, log, async () => reading);
     await reader.tick(T0);
     await reader.tick(T0 + 60);
     assert.deepEqual(plugRows(db, DHW_DEVICE, T0, T0 + 120), [
@@ -106,10 +106,17 @@ describe('PlugReader', () => {
 
   it('leaves a gap on failure, logs the first failure and the recovery only', async () => {
     let fail = true;
-    const reader = new PlugReader(db, config, log, async () => {
-      if (fail) throw new Error('no answer');
-      return reading;
-    });
+    const reader = new PlugReader(
+      db,
+      DHW_DEVICE,
+      config,
+      log,
+      async () => {
+        if (fail) throw new Error('no answer');
+        return reading;
+      },
+      async () => {},
+    );
     for (let i = 0; i < 5; i++) await reader.tick(T0 + i * 60);
     assert.equal(reader.status().failuresInARow, 5);
     assert.equal(reader.status().lastError, 'no answer');
@@ -117,6 +124,41 @@ describe('PlugReader', () => {
     await reader.tick(T0 + 300);
     assert.deepEqual(lines, ['warn plug reading failed', 'info plug answering again']);
     assert.equal(plugRows(db, DHW_DEVICE, 0, T0 + 600).length, 1);
+  });
+
+  it('tries again within the minute and stores the reading at the time it came', async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const reader = new PlugReader(
+      db,
+      DHW_DEVICE,
+      config,
+      log,
+      async () => {
+        if (++calls < 3) throw new Error('timeout');
+        return reading;
+      },
+      async (ms) => void waits.push(ms),
+    );
+    await reader.tick(T0);
+    assert.equal(calls, 3);
+    assert.deepEqual(waits, [10_000, 10_000]);
+    // Two failed attempts of up to 0.1 s + 10 s each: the reading is stamped about 20 s later.
+    assert.deepEqual(plugRows(db, DHW_DEVICE, T0, T0 + 60), [{ ts: T0 + 20, powerW: 485.8 }]);
+    assert.equal(reader.status().failuresInARow, 0);
+    assert.deepEqual(lines, []);
+  });
+
+  it('gives up after three attempts: one failure for the minute', async () => {
+    let calls = 0;
+    const reader = new PlugReader(db, DHW_DEVICE, config, log, async () => {
+      calls++;
+      throw new Error('timeout');
+    }, async () => {});
+    await reader.tick(T0);
+    assert.equal(calls, 3);
+    assert.equal(reader.status().failuresInARow, 1);
+    assert.equal(plugRows(db, DHW_DEVICE, 0, T0 + 60).length, 0);
   });
 
   it('deletes readings older than the retention', () => {

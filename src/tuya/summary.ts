@@ -99,6 +99,25 @@ export function summarizeDhw(rows: readonly PlugRow[], from: UnixSeconds, to: Un
   };
 }
 
+/** Above this the recirculation pump is running: its plug reads exactly 0 W when switched off (11 Dec 2026). */
+export const RECIRC_ON_W = 1;
+
+export interface RecircSummary {
+  starts: number;
+  sec: number;
+  kwh: number;
+  runs: Run[];
+}
+
+/** Runs of the recirculation pump (switched by a motion-sensor routine, 5 minutes each). */
+export function summarizeRecirc(rows: readonly PlugRow[], from: UnixSeconds, to: UnixSeconds): RecircSummary {
+  const inSpan = rows.filter((r) => r.ts >= from && r.ts < to);
+  const runs = runsAbove(inSpan, RECIRC_ON_W, to);
+  const dt = spans(inSpan, to);
+  const wh = inSpan.reduce((sum, r, i) => sum + (r.powerW * dt[i]!) / 3600, 0);
+  return { starts: runs.length, sec: runs.reduce((a, r) => a + r.end - r.start, 0), kwh: wh / 1000, runs };
+}
+
 /** Average and peak power per quarter hour, for the charts over more than two days. */
 export function quarterAverages(rows: readonly PlugRow[]): { ts: UnixSeconds[]; avgW: number[]; maxW: number[] } {
   const buckets = new Map<UnixSeconds, { sum: number; n: number; max: number }>();

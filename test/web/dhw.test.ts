@@ -10,7 +10,7 @@ import { TimeKeeper } from '../../src/acquisition/time-keeper.ts';
 import { silentLogger } from '../../src/log.ts';
 import { openDb, type Db } from '../../src/store/db.ts';
 import { Store } from '../../src/store/store.ts';
-import { DHW_DEVICE, PlugReader, storePlugReading } from '../../src/tuya/reader.ts';
+import { DHW_DEVICE, PlugReader, RECIRC_DEVICE, storePlugReading } from '../../src/tuya/reader.ts';
 import { createWebServer } from '../../src/web/server.ts';
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -23,11 +23,11 @@ describe('web server, water heater', () => {
   let withPlug: string;
   let without: string;
 
-  const listen = async (dhwPlug?: PlugReader) => {
+  const listen = async (dhwPlug?: PlugReader, recircPlug?: PlugReader) => {
     const tk = new TimeKeeper(() => true);
     const store = new Store(db, {}, tk, { maxPendingSec: 3600 });
     const acquisition = { health: () => ({ ok: true }), latest: () => undefined } as unknown as Acquisition;
-    const server = createWebServer({ db, store, acquisition, catalog: {}, timeKeeper: tk, staticDir: join(dir, 'dist'), log: silentLogger, ...(dhwPlug ? { dhwPlug } : {}) });
+    const server = createWebServer({ db, store, acquisition, catalog: {}, timeKeeper: tk, staticDir: join(dir, 'dist'), log: silentLogger, ...(dhwPlug ? { plugs: { dhw: dhwPlug, ...(recircPlug ? { recirc: recircPlug } : {}) } } : {}) });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     servers.push(server);
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -45,11 +45,17 @@ describe('web server, water heater', () => {
     for (let ts = START; ts < NOW - 60; ts += 60) {
       const running = (ts - START) % (6 * 3600) < 1800;
       storePlugReading(db, DHW_DEVICE, ts, { powerW: running ? 500 : 2, voltageV: 233, currentA: running ? 2.3 : 0.02 });
+      // Recirculation pump: 5 minutes at 12 W every 2 hours.
+      const pump = (ts - START) % 7200 < 300;
+      storePlugReading(db, RECIRC_DEVICE, ts, { powerW: pump ? 12 : 0, voltageV: 235, currentA: pump ? 0.05 : 0 });
     }
-    const reader = new PlugReader(db, { host: 'h', port: 1, deviceId: 'd', localKey: '0123456789abcdef', timeoutMs: 10 }, silentLogger, async () => {
+    const reader = new PlugReader(db, DHW_DEVICE, { host: 'h', port: 1, deviceId: 'd', localKey: '0123456789abcdef', timeoutMs: 10 }, silentLogger, async () => {
       throw new Error('not used');
     });
-    withPlug = await listen(reader);
+    const recircReader = new PlugReader(db, RECIRC_DEVICE, { host: 'h', port: 1, deviceId: 'r', localKey: '0123456789abcdef', timeoutMs: 10 }, silentLogger, async () => {
+      throw new Error('not used');
+    });
+    withPlug = await listen(reader, recircReader);
     without = await listen();
   });
 
@@ -72,6 +78,13 @@ describe('web server, water heater', () => {
     assert.equal(r.body.summary.standbyW, 2);
     assert.equal(r.body.summary.heater.starts, 0);
     assert.equal(r.body.status.failuresInARow, 0);
+    assert.ok(r.body.recirc.summary.starts >= 11 && r.body.recirc.summary.starts <= 12, `${r.body.recirc.summary.starts} avvii`);
+    assert.ok(r.body.recirc.summary.runs.every((run: { start: number; end: number }) => run.end - run.start === 300));
+  });
+
+  it('has no recirculation block without its plug', async () => {
+    const onlyDhw = await listen(new PlugReader(db, DHW_DEVICE, { host: 'h', port: 1, deviceId: 'd', localKey: '0123456789abcdef', timeoutMs: 10 }, silentLogger));
+    assert.equal((await get(onlyDhw, '/api/dhw')).body.recirc, null);
   });
 
   it('switches to quarter averages beyond two days', async () => {
