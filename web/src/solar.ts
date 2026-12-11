@@ -50,6 +50,18 @@ export function heatPumpQuarters(power: PowerSeries, quarters: readonly number[]
   });
 }
 
+/**
+ * A plug's power (W, as `GET /api/dhw` gives it) as kW on the photovoltaic quarters: minute readings
+ * averaged (at least 8 in the quarter), quarter averages taken as they are.
+ */
+export function plugQuarters(series: { ts: readonly number[]; powerW: readonly number[]; resolution: 'raw' | 'quarter' }, quarters: readonly number[]): (number | null)[] {
+  if (series.resolution === 'quarter') {
+    const byQuarter = new Map(series.ts.map((t, i) => [t, series.powerW[i]! / 1000]));
+    return quarters.map((q) => byQuarter.get(q) ?? null);
+  }
+  return heatPumpQuarters({ ts: [...series.ts], values: series.powerW.map((w) => w / 1000), resolution: 'raw' }, quarters);
+}
+
 /** Average power (kW) of a quarter from its energy (Wh). */
 export const quarterKw = (wh: number | null): number | null => (wh === null ? null : (wh * 4) / 1000);
 
@@ -64,15 +76,31 @@ export interface SolarTotals {
   dischargeKwh: number;
   /** Heat-pump energy, and the house consumption of the same quarters (null without heat-pump readings). */
   heatPump: { kwh: number; houseKwh: number } | null;
+  /** The same for the water heater (aroSTOR), from its plug; null without readings. */
+  waterHeater: { kwh: number; houseKwh: number } | null;
   /** Last known battery state, 0–1. */
   lastSoe: number | null;
 }
 
-export function solarTotals(rows: readonly SolarRow[], heatPumpKw: readonly (number | null)[]): SolarTotals {
-  const t: SolarTotals = { complete: 0, loadKwh: 0, pvKwh: 0, importKwh: 0, exportKwh: 0, chargeKwh: 0, dischargeKwh: 0, heatPump: null, lastSoe: null };
+export function solarTotals(rows: readonly SolarRow[], heatPumpKw: readonly (number | null)[], waterHeaterKw: readonly (number | null)[] = []): SolarTotals {
+  const t: SolarTotals = {
+    complete: 0,
+    loadKwh: 0,
+    pvKwh: 0,
+    importKwh: 0,
+    exportKwh: 0,
+    chargeKwh: 0,
+    dischargeKwh: 0,
+    heatPump: null,
+    waterHeater: null,
+    lastSoe: null,
+  };
   let hpKwh = 0;
   let hpHouse = 0;
   let hpQuarters = 0;
+  let whKwh = 0;
+  let whHouse = 0;
+  let whQuarters = 0;
   rows.forEach((r, i) => {
     if (r.batterySoe !== null) t.lastSoe = r.batterySoe;
     // The server gives loadWh only when all its terms are there.
@@ -84,6 +112,12 @@ export function solarTotals(rows: readonly SolarRow[], heatPumpKw: readonly (num
     t.exportKwh += r.exportWh! / 1000;
     t.chargeKwh += r.chargeWh! / 1000;
     t.dischargeKwh += r.dischargeWh! / 1000;
+    const wh = waterHeaterKw[i];
+    if (wh !== null && wh !== undefined) {
+      whQuarters++;
+      whKwh += wh / 4;
+      whHouse += r.loadWh / 1000;
+    }
     const hp = heatPumpKw[i];
     if (hp === null || hp === undefined) return;
     hpQuarters++;
@@ -91,5 +125,6 @@ export function solarTotals(rows: readonly SolarRow[], heatPumpKw: readonly (num
     hpHouse += r.loadWh / 1000;
   });
   if (hpQuarters > 0) t.heatPump = { kwh: hpKwh, houseKwh: hpHouse };
+  if (whQuarters > 0) t.waterHeater = { kwh: whKwh, houseKwh: whHouse };
   return t;
 }

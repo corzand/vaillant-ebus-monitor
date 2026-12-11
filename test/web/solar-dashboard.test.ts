@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { heatPumpQuarters, quarterKw, solarTotals, type SolarRow } from '../../web/src/solar.ts';
+import { heatPumpQuarters, plugQuarters, quarterKw, solarTotals, type SolarRow } from '../../web/src/solar.ts';
 
 const Q = 1_796_828_400; // a quarter start
 const close = (actual: number | null | undefined, expected: number) => assert.ok(actual !== null && actual !== undefined && Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
@@ -61,6 +61,21 @@ describe('dashboard: house and photovoltaic', () => {
     // Heat pump only where it was read: 0.2 kW × ¼ h against the 0.1 kWh of that quarter.
     close(t.heatPump?.kwh, 0.05);
     close(t.heatPump?.houseKwh, 0.1);
+  });
+
+  it('puts the plug power on the quarters, from minutes or from quarter averages', () => {
+    const minutes = Array.from({ length: 15 }, (_, i) => Q + i * 60);
+    close(plugQuarters({ ts: minutes, powerW: minutes.map(() => 480), resolution: 'raw' }, [Q, Q + 900])[0], 0.48);
+    assert.equal(plugQuarters({ ts: minutes, powerW: minutes.map(() => 480), resolution: 'raw' }, [Q, Q + 900])[1], null);
+    assert.deepEqual(plugQuarters({ ts: [Q, Q + 900], powerW: [2000, 2], resolution: 'quarter' }, [Q, Q + 900, Q + 1800]), [2, 0.002, null]);
+  });
+
+  it('gives the water-heater share of the house on its own quarters', () => {
+    const rows = [row(Q, { loadWh: 400 }), row(Q + 900, { loadWh: 200 }), row(Q + 1800, { loadWh: null })];
+    const t = solarTotals(rows, [null, null, null], [0.8, null, 1]);
+    close(t.waterHeater?.kwh, 0.2); // 0.8 kW for a quarter; the third quarter has no complete balance
+    close(t.waterHeater?.houseKwh, 0.4);
+    assert.equal(solarTotals(rows, [null, null, null]).waterHeater, null);
   });
 
   it('has no heat-pump share without readings', () => {
