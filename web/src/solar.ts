@@ -62,6 +62,75 @@ export function plugQuarters(series: { ts: readonly number[]; powerW: readonly n
   return heatPumpQuarters({ ts: [...series.ts], values: series.powerW.map((w) => w / 1000), resolution: 'raw' }, quarters);
 }
 
+/** Width of the bars of the house chart: a quarter up to 2 days, an hour up to 10, a day beyond. */
+export function bucketSeconds(spanSec: number): number {
+  if (spanSec <= 2 * 86_400) return QUARTER;
+  if (spanSec <= 10 * 86_400) return 3600;
+  return 86_400;
+}
+
+/** Start of the bucket holding `ts`: days start at local midnight, hours and quarters on the clock. */
+function bucketStart(ts: number, bucketSec: number): number {
+  if (bucketSec < 86_400) return Math.floor(ts / bucketSec) * bucketSec;
+  const d = new Date(ts * 1000);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime() / 1000;
+}
+
+export interface HouseStack {
+  ts: number[];
+  /** Average kW over each bucket; the three parts add up to the house consumption. */
+  heating: number[];
+  hotWater: number[];
+  rest: number[];
+  pv: (number | null)[];
+}
+
+/**
+ * The house consumption split into heating heat pump, hot-water heat pump and the rest (electric
+ * cars, household), as average kW per bucket, over the quarters with a complete balance. A missing
+ * heat-pump value counts as 0, so its consumption falls into the rest; the rest never goes below 0
+ * (the meters are read at slightly different times).
+ */
+export function houseStack(
+  quarters: readonly number[],
+  houseKw: readonly (number | null)[],
+  heatingKw: readonly (number | null)[],
+  hotWaterKw: readonly (number | null)[],
+  pvKw: readonly (number | null)[],
+  bucketSec: number,
+): HouseStack {
+  const buckets = new Map<number, { n: number; house: number; heating: number; hotWater: number; pv: number; pvN: number }>();
+  quarters.forEach((q, i) => {
+    const house = houseKw[i];
+    if (house === null || house === undefined) return;
+    const key = bucketStart(q, bucketSec);
+    const b = buckets.get(key) ?? { n: 0, house: 0, heating: 0, hotWater: 0, pv: 0, pvN: 0 };
+    b.n++;
+    b.house += house;
+    b.heating += heatingKw[i] ?? 0;
+    b.hotWater += hotWaterKw[i] ?? 0;
+    const pv = pvKw[i];
+    if (pv !== null && pv !== undefined) {
+      b.pv += pv;
+      b.pvN++;
+    }
+    buckets.set(key, b);
+  });
+  const ts = [...buckets.keys()].sort((a, b) => a - b);
+  const out: HouseStack = { ts, heating: [], hotWater: [], rest: [], pv: [] };
+  for (const key of ts) {
+    const b = buckets.get(key)!;
+    const heating = b.heating / b.n;
+    const hotWater = b.hotWater / b.n;
+    out.heating.push(heating);
+    out.hotWater.push(hotWater);
+    out.rest.push(Math.max(0, b.house / b.n - heating - hotWater));
+    out.pv.push(b.pvN > 0 ? b.pv / b.pvN : null);
+  }
+  return out;
+}
+
 /** Average power (kW) of a quarter from its energy (Wh). */
 export const quarterKw = (wh: number | null): number | null => (wh === null ? null : (wh * 4) / 1000);
 
@@ -76,8 +145,8 @@ export interface SolarTotals {
   dischargeKwh: number;
   /** Heat-pump energy, and the house consumption of the same quarters (null without heat-pump readings). */
   heatPump: { kwh: number; houseKwh: number } | null;
-  /** The same for the water heater (aroSTOR), from its plug; null without readings. */
-  waterHeater: { kwh: number; houseKwh: number } | null;
+  /** The same for the water heater (aroSTOR), from its plug, with the quarters measured; null without readings. */
+  waterHeater: { kwh: number; houseKwh: number; quarters: number } | null;
   /** Last known battery state, 0–1. */
   lastSoe: number | null;
 }
@@ -125,6 +194,6 @@ export function solarTotals(rows: readonly SolarRow[], heatPumpKw: readonly (num
     hpHouse += r.loadWh / 1000;
   });
   if (hpQuarters > 0) t.heatPump = { kwh: hpKwh, houseKwh: hpHouse };
-  if (whQuarters > 0) t.waterHeater = { kwh: whKwh, houseKwh: whHouse };
+  if (whQuarters > 0) t.waterHeater = { kwh: whKwh, houseKwh: whHouse, quarters: whQuarters };
   return t;
 }

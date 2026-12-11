@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { heatPumpQuarters, plugQuarters, quarterKw, solarTotals, type SolarRow } from '../../web/src/solar.ts';
+import { bucketSeconds, heatPumpQuarters, houseStack, plugQuarters, quarterKw, solarTotals, type SolarRow } from '../../web/src/solar.ts';
 
 const Q = 1_796_828_400; // a quarter start
 const close = (actual: number | null | undefined, expected: number) => assert.ok(actual !== null && actual !== undefined && Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
@@ -75,7 +75,35 @@ describe('dashboard: house and photovoltaic', () => {
     const t = solarTotals(rows, [null, null, null], [0.8, null, 1]);
     close(t.waterHeater?.kwh, 0.2); // 0.8 kW for a quarter; the third quarter has no complete balance
     close(t.waterHeater?.houseKwh, 0.4);
+    assert.equal(t.waterHeater?.quarters, 1);
     assert.equal(solarTotals(rows, [null, null, null]).waterHeater, null);
+  });
+
+  it('splits the house into heating, hot water and the rest, never below zero', () => {
+    const q = [Q, Q + 900, Q + 1800];
+    const st = houseStack(q, [2, 1, null], [0.5, null, 0.4], [0.3, 0.2, 0.1], [1, null, 0], 900);
+    assert.deepEqual(st.ts, [Q, Q + 900], 'a quarter without the house balance is left out');
+    assert.deepEqual(st.heating, [0.5, 0]);
+    assert.deepEqual(st.hotWater, [0.3, 0.2]);
+    close(st.rest[0], 1.2);
+    close(st.rest[1], 0.8); // a missing heat-pump value falls into the rest
+    assert.deepEqual(st.pv, [1, null]);
+    assert.deepEqual(houseStack([Q], [0.5], [0.4], [0.3], [0], 900).rest, [0]);
+  });
+
+  it('averages the quarters of each hour', () => {
+    const hour = Math.floor(Q / 3600) * 3600;
+    const q = [hour, hour + 900, hour + 1800, hour + 2700, hour + 3600];
+    const st = houseStack(q, [1, 1, 3, 3, 5], [0, 0, 2, 2, 0], [], [0, 0, 0, 0, 0], 3600);
+    assert.deepEqual(st.ts, [hour, hour + 3600]);
+    assert.deepEqual(st.heating, [1, 0]);
+    assert.deepEqual(st.rest, [1, 5]);
+  });
+
+  it('widens the bars with the span', () => {
+    assert.equal(bucketSeconds(86_400), 900);
+    assert.equal(bucketSeconds(7 * 86_400), 3600);
+    assert.equal(bucketSeconds(30 * 86_400), 86_400);
   });
 
   it('has no heat-pump share without readings', () => {
