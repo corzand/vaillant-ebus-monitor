@@ -69,16 +69,18 @@ describe('web server, water heater', () => {
     assert.equal((await get(without, '/api/dhw')).status, 404);
   });
 
-  it('gives minute power and the figures of the last day', async () => {
-    const r = await get(withPlug, `/api/dhw?from=${NOW - 86_400}&to=${NOW}`);
+  it('gives minute power and the figures of one day', async () => {
+    // A whole day aligned with the simulated data (cycles every 6 h, pump every 2 h, both from START):
+    // a window relative to now would cut a run at its start at some times of day.
+    const r = await get(withPlug, `/api/dhw?from=${START + 86_400}&to=${START + 2 * 86_400}`);
     assert.equal(r.status, 200);
     assert.equal(r.body.series.resolution, 'raw');
     assert.ok(r.body.series.ts.length >= 1400);
-    assert.equal(r.body.summary.cycles.count >= 4 && r.body.summary.cycles.count <= 5, true);
+    assert.equal(r.body.summary.cycles.count, 4);
     assert.equal(r.body.summary.standbyW, 2);
     assert.equal(r.body.summary.heater.starts, 0);
     assert.equal(r.body.status.failuresInARow, 0);
-    assert.ok(r.body.recirc.summary.starts >= 11 && r.body.recirc.summary.starts <= 12, `${r.body.recirc.summary.starts} avvii`);
+    assert.equal(r.body.recirc.summary.starts, 12);
     assert.ok(r.body.recirc.summary.runs.every((run: { start: number; end: number }) => run.end - run.start === 300));
   });
 
