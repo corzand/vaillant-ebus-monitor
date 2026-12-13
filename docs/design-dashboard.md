@@ -59,8 +59,7 @@ Non ha barra del periodo. Dall'alto in basso:
 2. **Adesso**:
    - pompa di calore: compressore, potenza, mandata;
    - acqua calda: potenza e stato;
-   - temperatura esterna;
-   - costo dell'ultimo quarto d'ora arrivato da SolarEdge, che ha circa 2 ore di ritardo, con l'ora a cui si riferisce.
+   - temperatura esterna.
 3. **Oggi** dalla mezzanotte, ogni numero con il confronto "ieri alla stessa ora": kWh della pompa di calore, kWh dell'acqua calda, consumo della casa e spesa, fotovoltaico, ricariche.
 4. **Ultime 24 ore**: grafico compatto dei consumi per componente, con la produzione. Toccandolo si apre Energia.
 5. **Offerte**: esito dell'ultima scansione settimanale.
@@ -207,3 +206,5 @@ Non ha barra del periodo. Dall'alto in basso:
 | 29 | Energia: il periodo di confronto si taglia alla durata dei dati arrivati da SolarEdge (`until` di `/api/energy`) (passo 7) | periodi interi | i dati arrivano con circa 2 ore di ritardo: altrimenti il periodo in corso sembrerebbe consumare meno |
 | 30 | Contatore della pompa di calore e acqua calda confrontati in kWh al giorno; temperature in gradi; quote (autosufficienza, compressore acceso) in punti (passo 7) | percentuali su tutto | i giorni interi e le ore di letture dei due periodi possono differire; una percentuale di una temperatura o di una quota non si legge |
 | 31 | Senza confronto, per ora: spesa attribuita di Riscaldamento e Acqua calda, tabella dei giorni, grafici di dettaglio (passo 7) | confrontare tutto | la spesa chiederebbe un secondo `/api/energy`, che sulla stagione costa secondi al Pi; le righe dei giorni e le curve non si allineano in modo utile; il confronto c'è nelle schede e nelle barre |
+| 32 | Panoramica senza il costo dell'ultimo quarto d'ora (richiesta dell'utente, 13 dicembre) | tenerlo in "Adesso" | con SolarEdge in ritardo di circa 2 ore non è un "adesso"; la spesa del giorno resta in "Oggi" e il dettaglio in Energia |
+| 33 | Riscaldamento: "Adesso" sopra la barra del periodo, le impostazioni in fondo; niente più vecchio assetto, né nella sezione né nel report delle 8 (richiesta dell'utente, 13 dicembre) | l'ordine del passo 5 | lo stato attuale non dipende dal periodo; le impostazioni si guardano di rado; il riferimento dell'1–8 novembre non serve più |

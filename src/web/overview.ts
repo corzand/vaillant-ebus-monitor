@@ -12,7 +12,7 @@ import { houseQuarters, type EnergyDeps } from './energy.ts';
 
 /**
  * `GET /api/overview`: what the dashboard's first page shows, in one answer. Whether everything is
- * in order, the heat pump, water heater and house right now, today against yesterday at the same
+ * in order, the heat pump and water heater right now, today against yesterday at the same
  * time, the house over the last 24 hours, the latest offers scan and the latest events.
  */
 
@@ -165,14 +165,6 @@ export function overviewAnswer(d: OverviewDeps, now: UnixSeconds) {
       until,
       today: until === null ? null : houseDay(quarters, d.cars, today, until),
       yesterday: until === null ? null : houseDay(quarters, d.cars, yesterday, sameTimeYesterday(until)),
-      lastQuarter: last && {
-        ts: last.ts,
-        houseKwh: last.loadWh! / 1000,
-        pvKwh: (last.pvWh ?? 0) / 1000,
-        importKwh: (last.importWh ?? 0) / 1000,
-        exportKwh: (last.exportWh ?? 0) / 1000,
-        costEur: last.costEur,
-      },
     };
     const dayAgo = Math.floor((now - 24 * 3600) / 3600) * 3600;
     last24h = { bars: houseBars(quarters.filter((q) => q.ts >= dayAgo), 'hour', d.cars) };

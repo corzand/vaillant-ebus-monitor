@@ -92,19 +92,7 @@
         />
       {/if}
       <Card label="Esterna" value={withUnit(v('outdoorTemp'), '°C')} sub={`aria in ingresso ${withUnit(v('airInletTemp'), '°C')}`} href="#/riscaldamento" />
-      {#if house?.lastQuarter}
-        {@const q = house.lastQuarter}
-        <Card
-          label="Casa, {at(q.ts)}–{at(q.ts + 900)}"
-          value={q.costEur === null ? withUnit(q.houseKwh * 4, 'kW', 2) : euroShort(q.costEur)}
-          sub={`${q.costEur === null ? '' : `media ${fmt(q.houseKwh * 4, 2)} kW · `}rete ${fmt(q.importKwh * 4, 2)} kW${q.pvKwh > 0 ? ` · FV ${fmt(q.pvKwh * 4, 2)} kW` : ''}`}
-          href="#/energia"
-        />
-      {/if}
     </div>
-    {#if house?.lastQuarter}
-      <p class="hint">I dati della casa arrivano da SolarEdge con circa 2 ore di ritardo: l'ultimo quarto d'ora è quello delle {at(house.lastQuarter.ts)}.</p>
-    {/if}
   </section>
 
   <section aria-labelledby="today-title">

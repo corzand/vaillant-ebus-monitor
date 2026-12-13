@@ -169,7 +169,6 @@ export interface OverviewAnswer {
     until: number | null;
     today: HouseDay | null;
     yesterday: HouseDay | null;
-    lastQuarter: { ts: number; houseKwh: number; pvKwh: number; importKwh: number; exportKwh: number; costEur: number | null } | null;
   } | null;
   last24h: { bars: EnergyAnswer['bars'] } | null;
   offers: {

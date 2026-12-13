@@ -7,6 +7,7 @@
   import Energy from './sections/Energy.svelte';
   import Events from './sections/Events.svelte';
   import Heating from './sections/Heating.svelte';
+  import HeatingNow from './sections/heating/Now.svelte';
   import Overview from './sections/Overview.svelte';
   import { setCatalog } from './lib/catalog';
   import { api, el } from './lib/dom';
@@ -65,11 +66,15 @@
 
 <main>
   {#if ready}
-    {#if $route.period}
-      <PeriodBar />
-    {/if}
     {#key $route.id}
       <div in:slide>
+        <!-- Riscaldamento shows the heat pump right now first: it does not depend on the period. -->
+        {#if $route.id === 'heating'}
+          <HeatingNow />
+        {/if}
+        {#if $route.period}
+          <PeriodBar />
+        {/if}
         {#if $route.id === 'energy'}
           <Energy />
         {:else if $route.id === 'heating'}
