@@ -113,6 +113,7 @@ const server = createWebServer({
   ...(config.access ? { access: new AccessVerifier(config.access.teamDomain, config.access.aud) } : {}),
   ...(solar ? { solar } : {}),
   ...(config.charging ? { cars: config.charging.cars.map((c) => c.name) } : {}),
+  ...(config.tariff ? { tariff: config.tariff } : {}),
   plugs,
 });
 
@@ -131,6 +132,7 @@ server.listen(config.httpPort, () =>
     modulationTest: config.modulationTest.enabled,
     solarEdge: Boolean(solar),
     cars: charging ? config.charging!.cars.map((c) => c.name).join('+') : 'none',
+    tariff: config.tariff ? 'on' : 'off',
     plugs: Object.keys(plugs).join('+') || 'none',
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),
