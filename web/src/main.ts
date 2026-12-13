@@ -4,4 +4,8 @@ import './style.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 
-mount(App, { target: document.getElementById('app')! });
+const target = document.getElementById('app')!;
+// The "Caricamento…" of index.html goes; from now on errors are the app's own to show.
+target.replaceChildren();
+target.dataset['started'] = 'true';
+mount(App, { target });

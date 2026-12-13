@@ -7,7 +7,23 @@
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
-    <div id="app"></div>
+    <!-- Shown until the app starts; replaced by it. If the script fails, the error is written here. -->
+    <div id="app"><p style="font: 15px system-ui, sans-serif; padding: 16px">Caricamento…</p></div>
+    <script>
+      (function () {
+        function show(message) {
+          var app = document.getElementById('app');
+          if (!app || app.dataset.started) return;
+          app.innerHTML = '';
+          var p = document.createElement('p');
+          p.style.cssText = 'font: 15px system-ui, sans-serif; padding: 16px; color: #c62828';
+          p.textContent = 'La dashboard non è partita: ' + message + '. Ricarica la pagina; se resta così, manda questo messaggio.';
+          app.appendChild(p);
+        }
+        window.addEventListener('error', function (e) { show(e.message || 'errore nello script'); });
+        window.addEventListener('unhandledrejection', function (e) { show(String((e.reason && e.reason.message) || e.reason)); });
+      })();
+    </script>
     <script type="module" src="app.js"></script>
   </body>
 </html>
