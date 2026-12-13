@@ -178,3 +178,22 @@ export interface OverviewAnswer {
   } | null;
   events: StoredEvent[];
 }
+
+/** `GET /api/cycles` (src/web/cycles.ts): the compressor cycles of a span, newest first. */
+export interface CyclesAnswer {
+  /** All the cycles that start in the span; `cycles` lists the newest ones only. */
+  total: number;
+  /** Shorter than this is a short cycle (the anomaly threshold). */
+  shortSec: number;
+  cycles: {
+    start: number;
+    end: number;
+    durationSec: number;
+    kwh: number | null;
+    meanFlow: number | null;
+    meanOutdoor: number | null;
+    steadyKw: number | null;
+    lowRegime: boolean | null;
+    offBeforeSec: number | null;
+  }[];
+}
