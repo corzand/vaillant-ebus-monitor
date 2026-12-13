@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Card from '../components/Card.svelte';
+  import EventList from '../components/EventList.svelte';
   import StackedBars from '../components/StackedBars.svelte';
   import { partsOf } from '../energy-view';
   import { api, at, dateTime, fmt, withUnit } from '../lib/dom';
   import { setPeriod } from '../lib/state';
   import type { OverviewAnswer } from '../lib/types';
   import { euroShort, heatPumpToday, kwh, problemView, versus } from '../overview-view';
-  import { describe } from './events';
 
   /**
    * Panoramica: is everything in order, what runs now, today against yesterday at the same time,
@@ -171,11 +171,7 @@
     {#if data.events.length === 0}
       <p class="hint">Nessun evento negli ultimi 30 giorni.</p>
     {:else}
-      <ul class="events">
-        {#each data.events as e (e.id)}
-          <li class="kind-{e.kind}"><time datetime={new Date(e.ts * 1000).toISOString()}>{dateTime.format(new Date(e.ts * 1000))}</time><span>{describe(e)}</span></li>
-        {/each}
-      </ul>
+      <EventList events={data.events} />
     {/if}
     <p class="more"><a href="#/eventi">Tutti gli eventi ›</a></p>
   </section>

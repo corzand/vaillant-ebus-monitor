@@ -1,13 +1,9 @@
-import type { Span } from '../period';
 import { label, paramValue } from '../lib/catalog';
-import { $, api, dateTime, duration, el, fmt } from '../lib/dom';
-import { shown } from '../lib/state';
+import { duration, fmt } from '../lib/dom';
 import type { StoredEvent } from '../lib/types';
 import { ANOMALY_LABELS } from '../overview-view';
 
-/** Eventi: notes, parameter changes, anomalies and the rest, in the period. */
-
-// --- events --------------------------------------------------------------------------------
+/** One line for each kind of stored event (Eventi, Panoramica, Riscaldamento). */
 
 export function describe(e: StoredEvent): string {
   const d = e.data ?? {};
@@ -52,46 +48,4 @@ export function describe(e: StoredEvent): string {
     default:
       return e.kind;
   }
-}
-
-export async function loadEvents(span: Span): Promise<void> {
-  const list = $('events');
-  try {
-    const kinds = 'setting_change,setting_baseline,bus_down,note,anomaly,samples_dropped,deploy,clock_set,restart_test,restart_test_done,low_regime,modulation_test';
-    const events = await api<StoredEvent[]>(`/api/events?from=${span.from}&to=${span.to}&kinds=${kinds}`);
-    if (span !== shown) return;
-    list.replaceChildren(
-      ...events.map((e) => {
-        const item = el('li', undefined, `kind-${e.kind}`);
-        const time = el('time', dateTime.format(new Date(e.ts * 1000)));
-        time.dateTime = new Date(e.ts * 1000).toISOString();
-        item.append(time, el('span', describe(e)));
-        return item;
-      }),
-    );
-    if (events.length === 0) list.append(el('li', 'Nessun evento nel periodo', 'empty-note'));
-  } catch (err) {
-    if (span === shown) list.replaceChildren(el('li', `Errore: ${(err as Error).message}`, 'empty-note'));
-  }
-}
-
-export function setupNoteForm(): void {
-  const form = $('note-form') as HTMLFormElement;
-  const input = $('note-text') as HTMLInputElement;
-  const placeholder = input.placeholder;
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const text = input.value.trim();
-    if (!text) return;
-    try {
-      const saved = await api<{ id: number; ts: number }>('/api/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
-      input.value = '';
-      // A note is written now: with a period in the past it is saved but not in the list.
-      const outside = saved.ts < shown.from || saved.ts >= shown.to;
-      input.placeholder = outside ? 'Nota salvata: è fuori dal periodo mostrato' : placeholder;
-      await loadEvents(shown);
-    } catch (err) {
-      alert(`Nota non salvata: ${(err as Error).message}`);
-    }
-  });
 }
