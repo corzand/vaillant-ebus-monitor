@@ -22,6 +22,11 @@ export interface RankedOffer {
   payments: string[];
   /** Texts of the conditions the supplier marks as limiting. */
   limiting: string[];
+  /**
+   * Early-withdrawal charges (condition type 05, allowed since 2024 for fixed-price electricity
+   * contracts): the condition's text, '' when it is only a title; null when the offer has none.
+   */
+  withdrawalCharges: string | null;
   cost: YearCost;
   /** Against the current tariff: euro a year and share of its yearly bill. */
   diff: number;
@@ -92,7 +97,8 @@ export function rankOffers(
       durationMonths: o.durationMonths,
       channels: o.channels,
       payments: o.payments,
-      limiting: o.conditions.filter((c) => c.limiting).map((c) => c.text),
+      limiting: o.conditions.filter((c) => c.limiting && c.type !== '05').map((c) => c.text),
+      withdrawalCharges: withdrawalCharges(o),
       cost,
       diff: cost.total - currentYear.total,
       pct: (cost.total - currentYear.total) / currentYear.total,
@@ -107,6 +113,16 @@ export function rankOffers(
     cdispd: regulated.cdispd,
     best,
   };
+}
+
+/** The text of an offer's early-withdrawal charges; '' when the file gives only their title, null when there are none. */
+function withdrawalCharges(o: Offer): string | null {
+  const conditions = o.conditions.filter((c) => c.type === '05');
+  if (conditions.length === 0) return null;
+  return conditions
+    .map((c) => c.text.trim())
+    .filter((t) => !/^oneri\s+di\s+recesso(\s+anticipato)?\.?$/i.test(t))
+    .join(' / ');
 }
 
 export interface ScanDeps {
@@ -190,10 +206,14 @@ export function formatOffersMail(r: ScanResult): { subject: string; text: string
     lines.push(
       `${i + 1}. ${o.name} (${o.site})`,
       `   ${eur(o.cost.total)} l'anno: ${signed(o.diff)} (${pct(o.pct)}) rispetto alla tariffa attuale`,
-      `   energia ${prices(o.cost.eurPerKwh, o.bands)}, quota fissa ${eur(o.cost.fixedPerYear)} l'anno; prezzo fisso ${o.durationMonths > 0 ? `per ${o.durationMonths} mesi` : 'senza scadenza dichiarata'}`,
+      `   energia ${prices(o.cost.eurPerKwh, o.bands)}, quota fissa ${eur(o.cost.fixedPerYear)} l'anno; prezzo fisso ${o.durationMonths > 0 ? `per ${o.durationMonths} mesi` : 'per una durata che il portale non indica'}`,
       `   attivazione: ${[...new Set(o.channels.map((c) => CHANNELS[c] ?? c))].join(', ')}; pagamento: ${[...new Set(o.payments.map((p) => PAYMENTS[p] ?? p))].join(', ')}`,
     );
     if (o.cost.discountNames.length > 0) lines.push(`   sconti contati (${eur(o.cost.discounts)}): ${o.cost.discountNames.join(', ')}`);
+    if (o.withdrawalCharges !== null) {
+      const text = o.withdrawalCharges.length > 200 ? `${o.withdrawalCharges.slice(0, 197)}…` : o.withdrawalCharges;
+      lines.push(`   ⚠ penale in caso di recesso anticipato${text ? `: ${text}` : ''} (importo massimo nella scheda sintetica del venditore)`);
+    }
     if (o.limiting.length > 0) lines.push(`   condizioni limitanti: ${o.limiting.map((t) => (t.length > 160 ? `${t.slice(0, 157)}…` : t)).join(' / ')}`);
     if (o.url) lines.push(`   ${o.url}`);
     lines.push('');
@@ -204,6 +224,9 @@ export function formatOffersMail(r: ScanResult): { subject: string; text: string
     .join(', ');
   lines.push(
     `Offerte domestiche nel file: ${r.counts.domestic}, di cui ${r.counts.fixed} a prezzo fisso; confrontate ${r.counts.compared}${excluded ? ` (escluse: ${excluded})` : ''}. Le offerte a prezzo variabile non sono considerate.`,
+    ...(top.some((o) => o.withdrawalCharges !== null)
+      ? ['Le penali di recesso anticipato sono ammesse dal 2024 solo per le offerte a prezzo fisso e per la durata del prezzo fisso: l\'importo indicato è un massimo e non può superare la perdita del venditore (D.Lgs. 210/2021, delibera ARERA 250/2023).']
+      : []),
     `Il confronto è sulla bolletta intera del primo anno: energia, commercializzazione e sconti del venditore; dispacciamento (CdispD stimato dal portale, ${r.cdispd.toLocaleString('it-IT', { maximumFractionDigits: 6 })} €/kWh), trasporto, oneri di sistema e accise in vigore, uguali per tutti; IVA. Gli sconti contano solo se non hanno condizioni o chiedono bolletta elettronica e domiciliazione. Prima di cambiare leggi le condizioni dell'offerta: alcune limitazioni sono scritte solo nel testo.`,
   );
   return { subject, text: lines.join('\n') };
