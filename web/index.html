@@ -11,17 +11,29 @@
     <div id="app"><p style="font: 15px system-ui, sans-serif; padding: 16px">Caricamento…</p></div>
     <script>
       (function () {
-        function show(message) {
+        // Every error of the page goes to the app's log (POST /api/client-error); before the app has
+        // started it is also written here, instead of a blank page.
+        function report(message, source, stack) {
           var app = document.getElementById('app');
-          if (!app || app.dataset.started) return;
+          var started = Boolean(app && app.dataset.started);
+          try {
+            var body = JSON.stringify({ message: message, source: source, stack: stack, href: location.href, started: started });
+            if (!(navigator.sendBeacon && navigator.sendBeacon('/api/client-error', body))) fetch('/api/client-error', { method: 'POST', body: body, keepalive: true });
+          } catch (e) {}
+          if (!app || started) return;
           app.innerHTML = '';
           var p = document.createElement('p');
           p.style.cssText = 'font: 15px system-ui, sans-serif; padding: 16px; color: #c62828';
           p.textContent = 'La dashboard non è partita: ' + message + '. Ricarica la pagina; se resta così, manda questo messaggio.';
           app.appendChild(p);
         }
-        window.addEventListener('error', function (e) { show(e.message || 'errore nello script'); });
-        window.addEventListener('unhandledrejection', function (e) { show(String((e.reason && e.reason.message) || e.reason)); });
+        window.addEventListener('error', function (e) {
+          report(e.message || 'errore nello script', (e.filename || '') + ':' + (e.lineno || 0) + ':' + (e.colno || 0), e.error && e.error.stack);
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e.reason;
+          report(String((r && r.message) || r), 'promise', r && r.stack);
+        });
       })();
     </script>
     <script type="module" src="app.js"></script>
