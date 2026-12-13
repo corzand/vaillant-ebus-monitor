@@ -15,6 +15,7 @@ import { Store } from '../../src/store/store.ts';
 import { createWebServer } from '../../src/web/server.ts';
 import { tariffConfig } from '../../src/config.ts';
 import type { TariffProvider } from '../../src/tariff/arera.ts';
+import { storeScan, type ScanResult } from '../../src/offers/scan.ts';
 
 const NOW = Math.floor(Date.now() / 1000);
 const QUARTER = Math.floor((NOW - 3600) / 900) * 900;
@@ -98,6 +99,35 @@ describe('web server, photovoltaic routes', () => {
     assert.ok(body.cost.fixedEur > 0 && body.cost.fixedEur < 0.01, 'a quarter of 120 €/year');
     assert.ok(Math.abs(body.cost.totalEur - body.cost.variableEur - body.cost.fixedEur) < 1e-12);
     assert.equal(body.cost.regulatedUntil, '2026-11');
+  });
+
+  it('sums the house into bars with totals, and its bill with a tariff', async () => {
+    const body = (await (await fetch(`${withSolar}/api/energy?from=${QUARTER}&to=${QUARTER + 3600}`)).json()) as any;
+    assert.equal(body.bucket, 'quarter');
+    assert.equal(body.bars.length, 1);
+    assert.equal(body.bars[0].quarters, 1);
+    assert.ok(Math.abs(body.bars[0].houseKwh - 0.115) < 1e-12);
+    assert.ok(Math.abs(body.totals.houseKwh - 0.115) < 1e-12);
+    assert.equal(body.totals.heatPump, null, 'no heat-pump readings');
+    assert.equal(body.cost, null);
+    assert.equal(body.waterHeater, false);
+
+    const daily = (await (await fetch(`${withTariff}/api/energy?from=${QUARTER - 86_400 * 5}&to=${QUARTER + 3600}&bucket=day`)).json()) as any;
+    assert.equal(daily.bucket, 'day');
+    assert.equal(daily.bars.length, 1);
+    assert.ok(Math.abs(daily.totals.eur.rest - 0.1 * 0.2 * 1.1) < 1e-12, 'the whole import cost goes to the rest');
+    assert.equal(daily.cost.regulatedUntil, '2026-11');
+    assert.equal((await fetch(`${withSolar}/api/energy?bucket=week`)).status, 400);
+    assert.equal((await fetch(`${without}/api/energy`)).status, 404);
+  });
+
+  it('lists the charging sessions and the latest scan of the offers', async () => {
+    assert.deepEqual(((await (await fetch(`${withSolar}/api/charging`)).json()) as any).sessions, []);
+    assert.deepEqual(await (await fetch(`${without}/api/offers`)).json(), { scan: null });
+    storeScan(db, { day: '2026-12-18' } as ScanResult, 1_797_580_000);
+    const stored = (await (await fetch(`${without}/api/offers`)).json()) as any;
+    assert.equal(stored.scan.at, 1_797_580_000);
+    assert.equal(stored.scan.result.day, '2026-12-18');
   });
 
   it('sends the browser to SolarEdge and accepts only its own callback', async () => {

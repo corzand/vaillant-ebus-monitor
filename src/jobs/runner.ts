@@ -21,7 +21,7 @@ import type { Store } from '../store/store.ts';
 import { fetchForecast, fetchRecent, storeWeather, type HourlyTemp } from '../weather/open-meteo.ts';
 import { runAnalysis, runRetention, type LowRegimeEvent } from './analysis.ts';
 import { runHourlyAggregation } from './hourly.ts';
-import { formatOffersMail, scanOffers } from '../offers/scan.ts';
+import { formatOffersMail, scanOffers, storeScan } from '../offers/scan.ts';
 import { fetchAreraMonths, storeRegulatedMonths, type TariffSource } from '../tariff/arera.ts';
 import { dailyAt, everyMinutes, hourlyAt, weeklyAt } from './schedule.ts';
 
@@ -238,6 +238,7 @@ export class Jobs {
     try {
       const result = await scanOffers({ db: this.d.db, tariff, offers, ...(solarEdge?.gridCorrection ? { gridCorrection: solarEdge.gridCorrection } : {}) }, now);
       this.d.log('info', 'offers scanned', { day: result.day, compared: result.counts.compared, current: Math.round(result.current.total), best: result.best[0] ? Math.round(result.best[0].cost.total) : null });
+      storeScan(this.d.db, result, now);
       const mail = formatOffersMail(result);
       await this.d.notifier.send(mail.subject, mail.text);
     } catch (err) {

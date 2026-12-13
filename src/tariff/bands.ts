@@ -1,4 +1,4 @@
-import { HOME_TIME_ZONE, timeZoneOffsetSec } from '../analytics/time.ts';
+import { homeOffsetSec } from '../analytics/time.ts';
 import type { UnixSeconds } from '../analytics/types.ts';
 
 /**
@@ -39,26 +39,9 @@ export function isHoliday(year: number, month: number, day: number): boolean {
   return monday.getUTCMonth() + 1 === month && monday.getUTCDate() === day;
 }
 
-/**
- * Offset of local time at `ts`. Cached per UTC day when the offset does not change within it
- * (every day but the two of the clock changes): a year of quarters costs a few hundred Intl calls.
- */
-const dayOffsets = new Map<number, number | null>();
-function offsetAt(ts: UnixSeconds): number {
-  const day = Math.floor(ts / 86_400);
-  let offset = dayOffsets.get(day);
-  if (offset === undefined) {
-    const first = timeZoneOffsetSec(day * 86_400, HOME_TIME_ZONE);
-    offset = first === timeZoneOffsetSec(day * 86_400 + 86_399, HOME_TIME_ZONE) ? first : null;
-    if (dayOffsets.size > 4000) dayOffsets.clear();
-    dayOffsets.set(day, offset);
-  }
-  return offset ?? timeZoneOffsetSec(ts, HOME_TIME_ZONE);
-}
-
 /** Band of the instant `ts` (for a quarter, its start: quarters never straddle two bands). */
 export function timeBand(ts: UnixSeconds): Band {
-  const local = new Date((ts + offsetAt(ts)) * 1000);
+  const local = new Date((ts + homeOffsetSec(ts)) * 1000);
   const weekday = local.getUTCDay();
   const hour = local.getUTCHours();
   if (weekday === 0 || isHoliday(local.getUTCFullYear(), local.getUTCMonth() + 1, local.getUTCDate())) return 'F3';

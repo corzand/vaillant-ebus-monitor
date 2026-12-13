@@ -22,7 +22,7 @@
     <span id="solar-parts"
       >Ogni barra è il consumo di tutta la casa, diviso in riscaldamento (aroTHERM), acqua calda (aroSTOR) e resto (auto elettriche, elettrodomestici,
       luci).</span
-    > La linea è la produzione del fotovoltaico. Barre per quarto d'ora fino a 2 giorni, per ora fino a 10, per giorno oltre.
+    > La linea è la produzione del fotovoltaico. Barre per quarto d'ora fino a 2 giorni, per ora fino a 10, per giorno fino a 3 mesi, per mese oltre; le batterie, in media sulla barra.
   </p>
   <h3>Batterie, stato di carica (%)</h3>
   <div id="chart-battery" class="chart"></div>

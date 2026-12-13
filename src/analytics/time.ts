@@ -30,6 +30,23 @@ export function timeZoneOffsetSec(utc: UnixSeconds, timeZone: string): number {
   return wallClockAsUtc - utc;
 }
 
+/**
+ * Offset of the home's local time at `ts`, cached per UTC day when it does not change within it
+ * (every day but the two of the clock changes): a year of quarters costs a few hundred Intl calls.
+ */
+const homeOffsets = new Map<number, number | null>();
+export function homeOffsetSec(ts: UnixSeconds): number {
+  const day = Math.floor(ts / 86_400);
+  let offset = homeOffsets.get(day);
+  if (offset === undefined) {
+    const first = timeZoneOffsetSec(day * 86_400, HOME_TIME_ZONE);
+    offset = first === timeZoneOffsetSec(day * 86_400 + 86_399, HOME_TIME_ZONE) ? first : null;
+    if (homeOffsets.size > 4000) homeOffsets.clear();
+    homeOffsets.set(day, offset);
+  }
+  return offset ?? timeZoneOffsetSec(ts, HOME_TIME_ZONE);
+}
+
 /** Local calendar date (YYYY-MM-DD) of an instant. */
 export function localDate(utc: UnixSeconds, timeZone: string = HOME_TIME_ZONE): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(utc * 1000));
