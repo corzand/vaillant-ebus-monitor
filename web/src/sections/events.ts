@@ -3,21 +3,11 @@ import { label, paramValue } from '../lib/catalog';
 import { $, api, dateTime, duration, el, fmt } from '../lib/dom';
 import { shown } from '../lib/state';
 import type { StoredEvent } from '../lib/types';
+import { ANOMALY_LABELS } from '../overview-view';
 
 /** Eventi: notes, parameter changes, anomalies and the rest, in the period. */
 
 // --- events --------------------------------------------------------------------------------
-
-export const ANOMALY_LABELS: Record<string, string> = {
-  short_cycle: 'ciclo corto del compressore',
-  high_delta_t: 'salto mandata/ritorno sopra 8 °C',
-  flow_above_request: 'mandata del ciclo oltre 5 °C sopra la richiesta della centralina',
-  // Rule replaced on 23 Nov 2026; the label stays for the events already stored.
-  flow_above_corrected: "mandata sopra l'obiettivo della pompa di calore (vecchia regola)",
-  running_above_shutdown: 'compressore attivo sopra la soglia di spegnimento',
-  heater_on: 'resistenza elettrica accesa',
-  controller_error: 'errore della centralina',
-};
 
 export function describe(e: StoredEvent): string {
   const d = e.data ?? {};

@@ -138,3 +138,43 @@ export interface ChargingAnswer {
   cars: string[];
   sessions: { car: string; certainty: string; start: number; end: number; kwh: number; eur: number | null }[];
 }
+
+/** The house over a part of a day (src/web/overview.ts). */
+export interface HouseDay {
+  quarters: number;
+  houseKwh: number;
+  pvKwh: number;
+  importKwh: number;
+  exportKwh: number;
+  carsKwh: number;
+  eur: number | null;
+}
+
+/** `GET /api/overview` (src/web/overview.ts): the Panoramica in one answer. */
+export interface OverviewAnswer {
+  now: number;
+  /** Local midnight of today. */
+  today: number;
+  health: Health;
+  problems: import('../overview-view').Problem[];
+  process: Now['process'];
+  heatPump: { today: Today; yesterday: { electricKwh: number | null; compressorKwh: number | null; coverage: number } };
+  dhw: { powerW: number | null; lastReadingTs: number | null; todayKwh: number; yesterdayKwh: number } | null;
+  cars: string[];
+  waterHeater: boolean;
+  /** SolarEdge (about 2 hours late): today up to `until`, yesterday up to the same time; null = not configured. */
+  house: {
+    until: number | null;
+    today: HouseDay | null;
+    yesterday: HouseDay | null;
+    lastQuarter: { ts: number; houseKwh: number; pvKwh: number; importKwh: number; exportKwh: number; costEur: number | null } | null;
+  } | null;
+  last24h: { bars: EnergyAnswer['bars'] } | null;
+  offers: {
+    at: number;
+    currentEur: number;
+    compared: number;
+    best: { name: string; site: string; eur: number; diff: number; pct: number; withdrawalCharges: boolean } | null;
+  } | null;
+  events: StoredEvent[];
+}

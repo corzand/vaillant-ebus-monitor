@@ -15,6 +15,7 @@ import { periodCost } from '../tariff/tariff.ts';
 import type { Bucket } from '../analytics/house.ts';
 import { lastScan } from '../offers/scan.ts';
 import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
+import { overviewAnswer } from './overview.ts';
 import { DHW_DEVICE, plugRows, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
 import { quarterAverages, summarizeDhw, summarizeRecirc } from '../tuya/summary.ts';
 import type { Db } from '../store/db.ts';
@@ -103,6 +104,26 @@ export function createWebServer(deps: WebDeps): Server {
       const current = deps.timeKeeper.toUnix(deps.timeKeeper.stamp());
       if (current === null) throw new HttpError(503, 'Ora del sistema non ancora sincronizzata');
       return buildToday(deps.db, deps.store.pendingRows('process'), current);
+    },
+    // The first page in one answer: problems, now, today against yesterday at the same time, the last
+    // 24 hours, offers, latest events.
+    'GET /api/overview': () => {
+      const current = deps.timeKeeper.toUnix(deps.timeKeeper.stamp());
+      if (current === null) throw new HttpError(503, 'Ora del sistema non ancora sincronizzata');
+      const process = deps.acquisition.latest('process');
+      const plugs = deps.plugs ?? {};
+      return overviewAnswer(
+        {
+          db: deps.db,
+          health: deps.acquisition.health(),
+          process: process ? { ts: deps.timeKeeper.toUnix(process.stamp), values: process.values } : null,
+          pending: deps.store.pendingRows('process'),
+          solar: deps.solar ? { energy: energyDeps(deps, deps.solar), authorized: deps.solar.status(current).authorized } : null,
+          cars: deps.cars ?? [],
+          plugs: { ...(plugs.dhw ? { dhw: plugs.dhw.status() } : {}), ...(plugs.recirc ? { recirc: plugs.recirc.status() } : {}) },
+        },
+        current,
+      );
     },
     'GET /api/series': (_req, url) => series(deps, processKeys, url),
     // Totals of the dashboard period: counter, yield, estimated COP, compressor, cycles, flow, weather.

@@ -20,10 +20,23 @@
     unit,
     digits = 1,
     lineLabel = undefined,
-    onopen,
-  }: { bars: Bar[]; parts: Part[]; bucket: Bucket; unit: string; digits?: number; lineLabel?: string | undefined; onopen: (ts: number) => void } = $props();
+    height = 220,
+    still = false,
+    onopen = () => {},
+  }: {
+    bars: Bar[];
+    parts: Part[];
+    bucket: Bucket;
+    unit: string;
+    digits?: number;
+    lineLabel?: string | undefined;
+    height?: number;
+    /** A picture only: bars are not touched one by one (the chart as a whole is a link). */
+    still?: boolean;
+    onopen?: (ts: number) => void;
+  } = $props();
 
-  const HEIGHT = 220;
+  const HEIGHT = $derived(height);
   const M = { top: 8, right: 8, bottom: 22, left: 44 };
 
   let width = $state(600);
@@ -33,7 +46,7 @@
   const totals = $derived(bars.map((b) => b.values.reduce((a, v) => a + v, 0)));
   const top = $derived(niceMax(Math.max(0, ...totals, ...bars.map((b) => b.line ?? 0))));
   const plotW = $derived(Math.max(10, width - M.left - M.right));
-  const plotH = HEIGHT - M.top - M.bottom;
+  const plotH = $derived(HEIGHT - M.top - M.bottom);
   const step = $derived(bars.length > 0 ? plotW / bars.length : plotW);
   const gap = $derived(Math.min(2, step * 0.15));
   const y = (v: number) => M.top + plotH - (v / top) * plotH;
@@ -66,6 +79,17 @@
   }
 </script>
 
+{#snippet stack(bar: Bar, x: number)}
+  <rect class="hit" {x} y={M.top} width={Math.max(1, step - gap)} height={plotH} />
+  {#each parts as part, p (part.id)}
+    {@const below = bar.values.slice(0, p).reduce((a, v) => a + v, 0)}
+    {@const value = bar.values[p] ?? 0}
+    {#if value > 0}
+      <rect {x} y={y(below + value)} width={Math.max(1, step - gap)} height={Math.max(0, y(below) - y(below + value))} style="fill: var({part.color})" />
+    {/if}
+  {/each}
+{/snippet}
+
 <div class="wrap" bind:clientWidth={width}>
   {#if bars.length === 0}
     <p class="empty">Nessun dato nel periodo</p>
@@ -77,25 +101,22 @@
       {/each}
       {#each bars as bar, i (bar.ts)}
         {@const x = M.left + i * step + gap / 2}
-        <g
-          class="bar"
-          class:selected={selected === i}
-          class:dim={selected !== null && selected !== i}
-          role="button"
-          tabindex="0"
-          aria-label="{barName(bar.ts, bucket)}: {number(totals[i] ?? 0)} {unit}"
-          onclick={() => choose(i)}
-          onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), choose(i))}
-        >
-          <rect class="hit" {x} y={M.top} width={Math.max(1, step - gap)} height={plotH} />
-          {#each parts as part, p (part.id)}
-            {@const below = bar.values.slice(0, p).reduce((a, v) => a + v, 0)}
-            {@const value = bar.values[p] ?? 0}
-            {#if value > 0}
-              <rect x={x} y={y(below + value)} width={Math.max(1, step - gap)} height={Math.max(0, y(below) - y(below + value))} style="fill: var({part.color})" />
-            {/if}
-          {/each}
-        </g>
+        {#if still}
+          <g class="bar still">{@render stack(bar, x)}</g>
+        {:else}
+          <g
+            class="bar"
+            class:selected={selected === i}
+            class:dim={selected !== null && selected !== i}
+            role="button"
+            tabindex="0"
+            aria-label="{barName(bar.ts, bucket)}: {number(totals[i] ?? 0)} {unit}"
+            onclick={() => choose(i)}
+            onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), choose(i))}
+          >
+            {@render stack(bar, x)}
+          </g>
+        {/if}
         {#if i % labelEvery === 0}
           <text class="axis" x={M.left + i * step + step / 2} y={HEIGHT - 6} text-anchor="middle">{tick(bar.ts)}</text>
         {/if}
@@ -164,7 +185,11 @@
     fill: transparent;
   }
 
-  .bar:hover .hit,
+  .bar.still {
+    cursor: inherit;
+  }
+
+  .bar:not(.still):hover .hit,
   .bar:focus-visible .hit,
   .bar.selected .hit {
     fill: color-mix(in srgb, var(--accent) 12%, transparent);

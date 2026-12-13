@@ -1,10 +1,11 @@
 import { getCatalog, paramDigits, paramValue, STATE_NAMES } from '../lib/catalog';
-import { $, api, at, card, duration, el, fmt, withUnit } from '../lib/dom';
-import type { Health, Now, Today } from '../lib/types';
+import { $, api, card, duration, el, fmt, withUnit } from '../lib/dom';
+import type { Health, Now } from '../lib/types';
 
 /**
- * "Adesso" and "Oggi", and the status line under the title. `refreshNow` runs on every section (the
- * status is always on screen); the cards and the parameters are drawn where their elements are.
+ * The heat pump's "Adesso" cards and current settings (Riscaldamento), and the status line under the
+ * title. `refreshNow` runs on every section (the status is always on screen); the cards and the
+ * parameters are drawn where their elements are.
  */
 
 export function renderNow(now: Now): void {
@@ -54,45 +55,6 @@ export function renderStatus(h: Health): void {
     if (i > 0) status.append(' · ');
     status.append(p);
   });
-}
-
-export function renderToday(t: Today): void {
-  const m = t.model;
-  let electric: HTMLElement;
-  if (t.electricKwh !== null && m !== null) {
-    const days = m.days === 1 ? 'dal contatore di ieri' : `dal contatore degli ultimi ${m.days} giorni`;
-    const compressor = m.perCompressorKwh > 0 ? `${withUnit(t.compressorKwh, 'kWh')} × ${fmt(1 + m.perCompressorKwh, 2)}` : withUnit(t.compressorKwh, 'kWh');
-    electric = card(
-      'Energia elettrica (stima)',
-      `≈ ${withUnit(t.electricKwh, 'kWh')}`,
-      `compressore ${compressor} + consumi fissi ${fmt(m.fixedKw * 1000, 0)} W × ${fmt(t.hours)} h (${days})`,
-    );
-  } else {
-    const why =
-      t.compressorKwh !== null && t.coverage < 0.9
-        ? `dati del ${fmt(t.coverage * 100, 0)}% del tempo: stima non calcolata`
-        : 'stima del totale non ancora disponibile: serve almeno un giorno del contatore';
-    electric = card('Energia elettrica, solo compressore', withUnit(t.compressorKwh, 'kWh'), why);
-  }
-  electric.classList.add('electric');
-
-  const thermal = card('Resa termica', withUnit(t.yieldKwh, 'kWh'), t.yieldTs === null ? 'nessuna lettura dopo mezzanotte' : `come il display del modulo · ${at(t.yieldTs)}`);
-  thermal.classList.add('thermal');
-
-  const cards = [electric, thermal];
-  if (t.forecastKwh !== null) cards.push(card('Previsione per la giornata', `≈ ${withUnit(t.forecastKwh, 'kWh')}`, 'elettrica, dal report delle 8'));
-  $('today').replaceChildren(...cards);
-  $('today-title').textContent = `Oggi, da mezzanotte alle ${at(t.now)}`;
-  $('today-note').textContent =
-    'Durante il giorno nessun contatore elettrico si aggiorna. La stima somma l’energia del compressore e i consumi che la potenza istantanea non mostra (standby, riscaldamento del compressore, pompe), ricavati dal contatore dei giorni scorsi: per questo cresce anche a compressore fermo. Il valore del contatore della centralina arriva dopo mezzanotte, nella tabella dei giorni.';
-}
-
-export async function refreshToday(): Promise<void> {
-  try {
-    renderToday(await api<Today>('/api/today'));
-  } catch (err) {
-    $('today').replaceChildren(el('p', `Errore: ${(err as Error).message}`, 'empty-note'));
-  }
 }
 
 export async function refreshNow(): Promise<void> {

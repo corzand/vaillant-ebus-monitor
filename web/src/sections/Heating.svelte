@@ -8,10 +8,15 @@
   $effect(() => {
     void loadHeating($periodSpan);
   });
-  // The current parameters come with "Adesso".
+  // "Adesso" and the current parameters (the App refreshes them every 30 s).
   onMount(() => void refreshNow());
   onDestroy(() => destroyCharts(HEATING_CHARTS));
 </script>
+
+<section aria-labelledby="now-title">
+  <h2 id="now-title">Adesso</h2>
+  <div id="now-cards" class="cards totals"></div>
+</section>
 
 <section aria-labelledby="totals-title">
   <h2 id="totals-title">Totali del periodo</h2>
