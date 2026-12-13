@@ -18,7 +18,7 @@ export interface Car {
   name: string;
   /** Charging power, kW. */
   kw: number;
-  /** Most energy one session can take (the usable battery), kWh; unset = no limit. */
+  /** Most energy one session draws from the house, kWh: the usable battery plus the charging losses (10–15 %); unset = no limit. */
   maxKwh?: number;
 }
 
