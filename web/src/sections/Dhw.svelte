@@ -2,6 +2,7 @@
   import Card from '../components/Card.svelte';
   import StackedBars from '../components/StackedBars.svelte';
   import TimeChart from '../components/TimeChart.svelte';
+  import { alignBars, comparison, type Comparison } from '../compare';
   import { euro } from '../cost';
   import { longestRun, RECIRC_LONG_SEC, withGaps, type DhwAnswer } from '../dhw';
   import { barSpan, type Part } from '../energy-view';
@@ -9,7 +10,7 @@
   import type { Span } from '../period';
   import { bands, type Line } from '../lib/charts';
   import { api, at, css, dateTime, duration, fmt, nowSec, withUnit } from '../lib/dom';
-  import { periodSpan, setPeriod } from '../lib/state';
+  import { compareSpanStore, periodSpan, setPeriod } from '../lib/state';
   import type { EnergyAnswer, StoredEvent } from '../lib/types';
 
   /**
@@ -26,6 +27,25 @@
   let changes = $state<StoredEvent[]>([]);
   let cost = $state<number | null | undefined>(undefined);
   let error = $state<string | null>(null);
+  /** The period compared with; null while there is no comparison or it loads. */
+  let other = $state<{ dhw: DhwAnswer | null; span: Span } | null>(null);
+
+  // The same API on the period compared with (the plug is read live: no cut needed).
+  $effect(() => {
+    const cmp = $compareSpanStore;
+    let stale = false;
+    other = null;
+    if (!cmp) return;
+    fetch(`/api/dhw?from=${cmp.from}&to=${cmp.to}`)
+      .then(async (r) => (r.ok ? ((await r.json()) as DhwAnswer) : null))
+      .then(
+        (dhw) => !stale && (other = { dhw, span: cmp }),
+        () => {},
+      );
+    return () => {
+      stale = true;
+    };
+  });
 
   $effect(() => {
     const span = $periodSpan;
@@ -80,6 +100,33 @@
   );
   /** Days of readings in the period: kWh per day rests on these, not on the period's length. */
   const coveredDays = $derived(s ? days * s.coverage : 0);
+  /** The other period's figures when its plug has readings; never compared as zeros. */
+  const o = $derived(other?.dhw && other.dhw.summary.coverage > 0 ? other.dhw : null);
+  const oCoveredDays = $derived(o && other ? ((Math.min(other.span.to, nowSec()) - other.span.from) / 86_400) * o.summary.coverage : 0);
+  const comparing = $derived(Boolean($compareSpanStore && other));
+  const energyVs = $derived<Comparison | undefined>(
+    comparing
+      ? comparison(coveredDays > 0 && s ? s.kwh / coveredDays : null, o && oCoveredDays > 0 ? o.summary.kwh / oCoveredDays : null, 'lower', (v) => `${fmt(v, 2)} kWh al giorno`)
+      : undefined,
+  );
+  const heaterVs = $derived<Comparison | undefined>(
+    comparing && s
+      ? o
+        ? {
+            text:
+              o.summary.heater.starts === 0
+                ? 'prima nessuna accensione'
+                : `${o.summary.heater.starts === 1 ? 'era 1 accensione' : `erano ${o.summary.heater.starts} accensioni`}`,
+            tone: s.heater.starts < o.summary.heater.starts ? 'better' : s.heater.starts > o.summary.heater.starts ? 'worse' : 'none',
+          }
+        : { text: 'nessun dato per il confronto', tone: 'none' }
+      : undefined,
+  );
+  const otherDayBars = $derived(
+    o?.days && other && data
+      ? alignBars(dayBars, data.span.from, o.days.filter((d) => d.coverage > 0).map((d) => ({ ts: d.ts, value: d.kwh })), other.span.from, 'day')
+      : undefined,
+  );
   const heaterRuns = $derived([...(s?.heater.runs ?? [])].reverse());
   const longest = $derived(longestRun(runs));
   const notes = $derived.by(() => {
@@ -105,8 +152,9 @@
       <Card
         label="Energia"
         value={withUnit(s.kwh, 'kWh', s.kwh < 10 ? 2 : 1)}
-        sub={coveredDays >= 1 ? `${fmt(s.kwh / coveredDays, 2)} kWh al giorno${s.coverage < 0.95 ? `, su ${fmt(coveredDays, 1)} giorni di letture` : ''}` : undefined}
+        sub={coveredDays >= 1 || (comparing && coveredDays > 0) ? `${fmt(s.kwh / coveredDays, 2)} kWh al giorno${s.coverage < 0.95 ? `, su ${fmt(coveredDays, 1)} giorni di letture` : ''}` : undefined}
         tone="electric"
+        compare={energyVs}
       />
       {#if cost !== null}
         <Card label="Spesa attribuita" value={cost === undefined ? '…' : euro(cost, 2)} sub={cost === undefined ? 'in calcolo' : 'IVA inclusa'} href="#/energia" />
@@ -121,6 +169,7 @@
         value={s.heater.starts === 0 ? 'mai accesa' : `${s.heater.starts} ${s.heater.starts === 1 ? 'accensione' : 'accensioni'}`}
         sub={s.heater.starts === 0 ? 'sopra 1,2 kW nel periodo' : `${duration(s.heater.sec)} · ≈ ${fmt(s.heater.kwh, 2)} kWh`}
         tone={s.heater.starts > 0 ? 'warn' : undefined}
+        compare={heaterVs}
       />
       <Card label="In attesa" value={withUnit(s.standbyW, 'W', 1)} sub="potenza a compressore fermo" />
       {#if dhw.recirc}
@@ -147,6 +196,13 @@
     {#if notes.length > 0}
       <p class="hint">{notes.join(' ')}</p>
     {/if}
+    {#if comparing}
+      <p class="hint">
+        {o === null
+          ? 'Nessuna lettura della presa nel periodo di confronto.'
+          : 'L’energia si confronta in kWh al giorno di letture, perché le letture dei due periodi possono coprire tempi diversi.'}
+      </p>
+    {/if}
   </section>
 
   <section aria-labelledby="dhw-chart-title">
@@ -159,6 +215,7 @@
         unit="kWh"
         digits={2}
         label="Energia dello scaldacqua, pompa di calore e resistenza"
+        compare={otherDayBars}
         onopen={(ts) => setPeriod(barSpan(ts, 'day'))}
       />
       <p class="hint">Tocca un giorno per vederne la potenza minuto per minuto.</p>

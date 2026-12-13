@@ -8,7 +8,8 @@
   import { addDays, daysOf } from '../period';
   import type { Line } from '../lib/charts';
   import { api } from '../lib/dom';
-  import { periodSpan, setPeriod } from '../lib/state';
+  import { compareSpanStore, periodSpan, setPeriod } from '../lib/state';
+  import { alignBars } from '../compare';
   import type { CyclesAnswer, EnergyAnswer, PeriodSummary, Series, StoredEvent } from '../lib/types';
   import Cycles from './heating/Cycles.svelte';
   import DaysTable from './heating/DaysTable.svelte';
@@ -41,12 +42,33 @@
   /** The readings with the span they were asked for: the charts redraw once, when both are new. */
   let charts = $state<{ series: Series; span: { from: number; to: number } } | null>(null);
   let cost = $state<{ eur: number; kwh: number | null } | null | undefined>(undefined);
+  /** The period compared with: its summary and days; null while there is no comparison or it loads. */
+  let other = $state<{ summary: PeriodSummary; days: HeatingDay[]; from: number } | null>(null);
   let errors = $state<Record<string, string>>({});
   // The modulation chart is a technical detail: open on a large screen, closed on the phone.
   let technical = $state(window.matchMedia('(min-width: 641px)').matches);
 
   // "Adesso" and the current parameters (the App refreshes them every 30 s).
   onMount(() => void refreshNow());
+
+  // The same APIs on the period compared with (the bus is read live: no cut needed).
+  $effect(() => {
+    const cmp = $compareSpanStore;
+    let stale = false;
+    other = null;
+    if (!cmp) return;
+    const { first, last } = daysOf(cmp);
+    void Promise.all([
+      api<PeriodSummary>(`/api/summary?from=${cmp.from}&to=${cmp.to}`),
+      api<{ date: string; data: DayReport }[]>(`/api/daily?from=${first}&to=${addDays(last, 1)}`),
+    ]).then(
+      ([summary, reports]) => !stale && (other = { summary, days: heatingDays(reports, first, last), from: cmp.from }),
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  });
 
   $effect(() => {
     const span = $periodSpan;
@@ -80,9 +102,20 @@
   const changes = $derived(events.filter((e) => e.kind === 'setting_change'));
   const anomalies = $derived(events.filter((e) => e.kind === 'anomaly'));
   const perDegreeDay = $derived(days ? periodKwhPerDegreeDay(days) : null);
-  const dayBars = $derived(
-    (days ?? []).map((d) => ({ ts: new Date(`${d.date}T00:00:00`).getTime() / 1000, values: [d.kwh ?? 0], line: d.degreeDays })),
+  const dayTs = (date: string) => new Date(`${date}T00:00:00`).getTime() / 1000;
+  const dayBars = $derived((days ?? []).map((d) => ({ ts: dayTs(d.date), values: [d.kwh ?? 0], line: d.degreeDays })));
+  const otherDayBars = $derived(
+    other
+      ? alignBars(
+          dayBars,
+          $periodSpan.from,
+          other.days.filter((d) => d.kwh !== null).map((d) => ({ ts: dayTs(d.date), value: d.kwh! })),
+          other.from,
+          'day',
+        )
+      : undefined,
   );
+  const before = $derived($compareSpanStore ? (other ? { s: other.summary, perDegreeDay: periodKwhPerDegreeDay(other.days) } : undefined) : undefined);
 </script>
 
 <section aria-labelledby="now-title">
@@ -95,7 +128,7 @@
   {#if errors['summary']}
     <p class="empty-note">Errore: {errors['summary']}</p>
   {:else if summary}
-    <Totals s={summary} {perDegreeDay} {cost} />
+    <Totals s={summary} {perDegreeDay} {cost} {before} />
   {/if}
 </section>
 
@@ -112,6 +145,7 @@
       lineUnit="GG"
       lineColor="--outdoor"
       label="Energia elettrica della pompa di calore e gradi-giorno"
+      compare={otherDayBars}
       onopen={(ts) => setPeriod(barSpan(ts, 'day'))}
     />
   </section>

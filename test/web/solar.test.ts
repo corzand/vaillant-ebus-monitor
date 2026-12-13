@@ -103,6 +103,7 @@ describe('web server, photovoltaic routes', () => {
 
   it('sums the house into bars with totals, and its bill with a tariff', async () => {
     const body = (await (await fetch(`${withSolar}/api/energy?from=${QUARTER}&to=${QUARTER + 3600}`)).json()) as any;
+    assert.equal(body.until, QUARTER + 900, 'the end of the last complete quarter');
     assert.equal(body.bucket, 'quarter');
     assert.equal(body.bars.length, 1);
     assert.equal(body.bars[0].quarters, 1);

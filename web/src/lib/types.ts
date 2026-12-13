@@ -99,6 +99,8 @@ export interface EnergyAnswer {
   /** Cars whose charging is recognised, in their order (EV_CARS); empty = none. */
   cars: string[];
   bucket: 'quarter' | 'hour' | 'day' | 'month';
+  /** End of the last quarter with a complete balance (SolarEdge is late); null without any. */
+  until: number | null;
   /** The water heater's plug is read. */
   waterHeater: boolean;
   bars: {

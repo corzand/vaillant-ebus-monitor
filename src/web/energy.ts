@@ -74,8 +74,12 @@ export function houseQuarters(deps: EnergyDeps, from: UnixSeconds, to: UnixSecon
 export function energyAnswer(deps: EnergyDeps, from: UnixSeconds, to: UnixSeconds, now: UnixSeconds, cars: readonly string[], bucket?: Bucket) {
   const { quarters, cost } = houseQuarters(deps, from, to);
   const chosen = bucket ?? autoBucket(Math.min(to, now) - from);
+  // SolarEdge is about 2 hours late: a comparison is cut at the same distance from its start.
+  const last = quarters.findLast((q) => q.loadWh !== null);
   return {
     bucket: chosen,
+    /** End of the last quarter with a complete balance; null without any. */
+    until: last ? last.ts + 900 : null,
     waterHeater: deps.waterHeater,
     bars: houseBars(quarters, chosen, cars),
     totals: houseTotals(quarters, cars, from),

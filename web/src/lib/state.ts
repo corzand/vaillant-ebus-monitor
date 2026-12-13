@@ -1,4 +1,5 @@
-import { writable } from 'svelte/store';
+import { derived, writable } from 'svelte/store';
+import { compareFromQuery, compareSpan, type CompareMode } from '../compare';
 import { fromQuery, resolve, samePeriod, toQuery, type Period, type Span } from '../period';
 import { nowSec } from './dom';
 
@@ -18,6 +19,22 @@ export const periodSpan = writable<Span>(shown);
 export const periodStore = writable<Period>(period);
 export const canGoBack = writable(false);
 
+/** The period to compare with (`&cmp=prev` or `&cmp=year` in the address), and its span; null: none. */
+export let compare: CompareMode = compareFromQuery(location.search);
+export const compareStore = writable<CompareMode>(compare);
+export const compareSpanStore = derived([periodSpan, compareStore], ([span, mode]) => compareSpan(span, mode));
+
+/** Period and comparison in the address, the section after the hash. */
+function writeAddress(): void {
+  history.replaceState(null, '', `${location.pathname}?${toQuery(period)}${compare === 'none' ? '' : `&cmp=${compare}`}${location.hash}`);
+}
+
+export function setCompare(mode: CompareMode): void {
+  compare = mode;
+  compareStore.set(mode);
+  writeAddress();
+}
+
 /** Periods to go back to, most recent last (button ↶ and double click on a chart). */
 const previous: Period[] = [];
 const MAX_PREVIOUS = 30;
@@ -36,7 +53,7 @@ export function setPeriod(next: Period, remember = true): void {
   period = next;
   periodStore.set(next);
   canGoBack.set(previous.length > 0);
-  history.replaceState(null, '', `${location.pathname}?${toQuery(period)}${location.hash}`);
+  writeAddress();
   reload();
 }
 
