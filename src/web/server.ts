@@ -4,10 +4,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, resolve } from 'node:path';
 import type { Acquisition } from '../acquisition/acquisition.ts';
 import type { TimeKeeper } from '../acquisition/time-keeper.ts';
+import { HOME_TIME_ZONE, localDate, localToUtc } from '../analytics/time.ts';
 import type { UnixSeconds } from '../analytics/types.ts';
 import { metricsOf, type Catalog } from '../catalog/types.ts';
 import type { Logger } from '../log.ts';
-import { buildPeriodSummary } from '../report/period.ts';
+import { buildPeriodSummary, localMidnights } from '../report/period.ts';
 import { buildToday } from '../report/today.ts';
 import { solarRows, type SolarSync } from '../solaredge/sync.ts';
 import type { TariffProvider } from '../tariff/arera.ts';
@@ -18,7 +19,7 @@ import { cyclesAnswer } from './cycles.ts';
 import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
 import { overviewAnswer } from './overview.ts';
 import { DHW_DEVICE, plugRows, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
-import { quarterAverages, summarizeDhw, summarizeRecirc } from '../tuya/summary.ts';
+import { dhwDays, quarterAverages, summarizeDhw, summarizeRecirc } from '../tuya/summary.ts';
 import type { Db } from '../store/db.ts';
 import { insertEvent, latestRow, listDailyReports, listEvents, seriesHourly, seriesRaw, type Series } from '../store/queries.ts';
 import type { Store } from '../store/store.ts';
@@ -190,10 +191,13 @@ export function createWebServer(deps: WebDeps): Server {
           ? (({ ts, avgW }) => ({ resolution: 'quarter' as const, ts, powerW: avgW }))(quarterAverages(rows))
           : { resolution: 'raw' as const, ts: rows.map((r) => r.ts), powerW: rows.map((r) => r.powerW) };
       const recirc = deps.plugs?.recirc;
+      // Over more than two days, also day by day (the dashboard draws bars instead of the power).
+      const days = to - from > RAW_SERIES_MAX_SEC ? dhwDays(rows, [midnightAtOrBefore(from), ...localMidnights(from, end)].filter((m) => m < end), from, end) : null;
       return {
         status: dhw.status(),
         summary: summarizeDhw(rows, from, end),
         series,
+        days,
         recirc: recirc ? { status: recirc.status(), summary: summarizeRecirc(plugRows(deps.db, RECIRC_DEVICE, from, to), from, end) } : null,
       };
     },
@@ -361,6 +365,11 @@ function clientError(deps: WebDeps, req: IncomingMessage, body: unknown): { ok: 
 function requireSolar(deps: WebDeps): SolarSync {
   if (!deps.solar) throw new HttpError(404, 'Fotovoltaico non configurato');
   return deps.solar;
+}
+
+function midnightAtOrBefore(ts: UnixSeconds): UnixSeconds {
+  const [y, m, d] = localDate(ts).split('-').map(Number) as [number, number, number];
+  return localToUtc(y, m, d, 0, HOME_TIME_ZONE);
 }
 
 function nowSec(): UnixSeconds {

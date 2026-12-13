@@ -11,10 +11,12 @@ export interface DhwAnswer {
     kwh: number;
     coverage: number;
     cycles: { count: number; avgSec: number | null; maxSec: number | null };
-    heater: { starts: number; sec: number; kwh: number };
+    heater: { starts: number; sec: number; kwh: number; runs: { start: number; end: number; kwh: number }[] };
     standbyW: number | null;
   };
   series: { resolution: 'raw' | 'quarter'; ts: number[]; powerW: number[] };
+  /** Day by day over more than two days (from local midnights); null on shorter spans. */
+  days: { ts: number; kwh: number; heaterKwh: number; coverage: number }[] | null;
   /** null without the recirculation-pump plug. */
   recirc: {
     status: DhwAnswer['status'];
@@ -39,4 +41,12 @@ export function withGaps(ts: readonly number[], values: readonly number[], maxGa
     outValues.push(values[i] ?? null);
   });
   return { ts: outTs, values: outValues };
+}
+
+/** Past this a recirculation run is too long (the routine runs it 5 minutes): the dashboard warns. */
+export const RECIRC_LONG_SEC = 20 * 60;
+
+/** The longest run, in seconds; 0 without runs. */
+export function longestRun(runs: readonly { start: number; end: number }[]): number {
+  return runs.reduce((max, r) => Math.max(max, r.end - r.start), 0);
 }

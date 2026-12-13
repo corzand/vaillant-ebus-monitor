@@ -95,5 +95,11 @@ describe('web server, water heater', () => {
     assert.ok(r.body.series.ts.every((t: number) => t % 900 === 0));
     // 12–13 cycles × 0.25 kWh (500 W for 30 min) + 2 W of standby for 3 days (0.14 kWh).
     assert.ok(r.body.summary.kwh > 3.0 && r.body.summary.kwh < 3.4, `${r.body.summary.kwh} kWh`);
+    // And day by day, from local midnights, adding up to the period.
+    const days = r.body.days as { ts: number; kwh: number; heaterKwh: number }[];
+    assert.ok(days.length >= 3 && days.length <= 4, `${days.length} days`);
+    assert.ok(days.slice(1).every((d) => new Date(d.ts * 1000).toLocaleTimeString('it-IT', { timeZone: 'Europe/Rome' }) === '00:00:00'));
+    assert.ok(Math.abs(days.reduce((a, d) => a + d.kwh, 0) - r.body.summary.kwh) < 1e-9);
+    assert.equal((await get(withPlug, '/api/dhw')).body.days, null, 'not over a day');
   });
 });
