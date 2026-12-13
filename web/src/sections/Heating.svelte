@@ -1,15 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import EventList from '../components/EventList.svelte';
   import StackedBars from '../components/StackedBars.svelte';
   import TimeChart from '../components/TimeChart.svelte';
   import { barSpan, type Part } from '../energy-view';
   import { heatingDays, periodKwhPerDegreeDay, type DayReport, type HeatingDay } from '../heating-view';
   import { addDays, daysOf } from '../period';
   import type { Line } from '../lib/charts';
-  import { api, dateTime } from '../lib/dom';
+  import { api } from '../lib/dom';
   import { periodSpan, setPeriod } from '../lib/state';
   import type { CyclesAnswer, EnergyAnswer, PeriodSummary, Series, StoredEvent } from '../lib/types';
-  import { describe } from './events';
   import Cycles from './heating/Cycles.svelte';
   import DaysTable from './heating/DaysTable.svelte';
   import Totals from './heating/Totals.svelte';
@@ -154,11 +154,7 @@
   {#if anomalies.length === 0}
     <p class="hint">Nessuna anomalia nel periodo.</p>
   {:else}
-    <ul class="events">
-      {#each anomalies as e (e.id)}
-        <li class="kind-anomaly"><time datetime={new Date(e.ts * 1000).toISOString()}>{dateTime.format(new Date(e.ts * 1000))}</time><span>{describe(e)}</span></li>
-      {/each}
-    </ul>
+    <EventList events={anomalies} />
   {/if}
 </section>
 
@@ -170,11 +166,7 @@
   {#if changes.length === 0}
     <p class="hint">Nessuna modifica nel periodo.</p>
   {:else}
-    <ul class="events">
-      {#each changes as e (e.id)}
-        <li><time datetime={new Date(e.ts * 1000).toISOString()}>{dateTime.format(new Date(e.ts * 1000))}</time><span>{describe(e)}</span></li>
-      {/each}
-    </ul>
+    <EventList events={changes} />
   {/if}
 </section>
 
