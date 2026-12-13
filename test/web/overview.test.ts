@@ -111,6 +111,18 @@ describe('overview', () => {
     assert.deepEqual(overviewAnswer(deps({ solar: { ...deps().solar!, authorized: false } }), NOW).problems.at(-1), { kind: 'solar_unauthorized' });
   });
 
+  it('takes the last stored reading of a plug the app has not read yet since it started', () => {
+    storePlugReading(db, 'recirc', NOW - 120, { powerW: 0, voltageV: 230, currentA: 0 });
+    const fresh: PlugStatus = { lastReadingTs: null, lastReading: null, failuresInARow: 0, lastError: null };
+    const a = overviewAnswer(deps({ plugs: { dhw: fresh, recirc: fresh } }), NOW);
+    assert.deepEqual(a.problems.map((p) => p.kind), ['anomaly'], 'readings a minute old: no problem');
+    assert.equal(a.dhw!.lastReadingTs, TODAY + 15 * 3600, 'the last stored reading of the water heater');
+    assert.equal(a.dhw!.powerW, 0);
+    const later = overviewAnswer(deps({ plugs: { dhw: fresh, recirc: fresh } }), NOW + 3600);
+    assert.deepEqual(later.problems.filter((p) => p.kind === 'plug').map((p) => p.kind === 'plug' && p.lastReadingTs), [TODAY + 15 * 3600, NOW - 120]);
+    assert.equal(later.dhw!.powerW, null, 'an old reading is not "now"');
+  });
+
   it('lists the 3 latest events a person cares about, not cycles or deploys', () => {
     const kinds = overviewAnswer(deps(), NOW).events.map((e) => e.kind);
     assert.deepEqual(kinds, ['note', 'anomaly', 'anomaly']);

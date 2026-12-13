@@ -123,20 +123,28 @@ export function overviewAnswer(d: OverviewDeps, now: UnixSeconds) {
   const heatYesterday = buildToday(d.db, [], sameTimeYesterday(now));
 
   // --- water heater ----------------------------------------------------------------------------
+  // The reader's state starts empty at each start of the app: until its first reading, the last one
+  // stored stands in (a restart is not a silent plug).
+  const lastReading = (device: 'dhw' | 'recirc', status: PlugStatus): { ts: UnixSeconds | null; powerW: number | null } => {
+    if (status.lastReadingTs !== null) return { ts: status.lastReadingTs, powerW: status.lastReading?.powerW ?? null };
+    const row = d.db.prepare('SELECT ts, power_w AS powerW FROM plug WHERE device = ? ORDER BY ts DESC LIMIT 1').get(device) as { ts: number; powerW: number } | undefined;
+    return { ts: row?.ts ?? null, powerW: row?.powerW ?? null };
+  };
   let dhw = null;
-  if (d.plugs.dhw) {
-    const rows = plugRows(d.db, DHW_DEVICE, yesterday, now + 1);
-    const status = d.plugs.dhw;
-    dhw = {
-      powerW: status.lastReading?.powerW ?? null,
-      lastReadingTs: status.lastReadingTs,
-      todayKwh: summarizeDhw(rows, today, now).kwh,
-      yesterdayKwh: summarizeDhw(rows, yesterday, sameTimeYesterday(now)).kwh,
-    };
-  }
   for (const device of ['dhw', 'recirc'] as const) {
-    const s = d.plugs[device];
-    if (s && (s.lastReadingTs === null || now - s.lastReadingTs > PLUG_SILENT_SEC)) problems.push({ kind: 'plug', device, lastReadingTs: s.lastReadingTs });
+    const status = d.plugs[device];
+    if (!status) continue;
+    const last = lastReading(device, status);
+    if (last.ts === null || now - last.ts > PLUG_SILENT_SEC) problems.push({ kind: 'plug', device, lastReadingTs: last.ts });
+    if (device === DHW_DEVICE) {
+      const rows = plugRows(d.db, DHW_DEVICE, yesterday, now + 1);
+      dhw = {
+        powerW: last.ts !== null && now - last.ts <= PLUG_SILENT_SEC ? last.powerW : null,
+        lastReadingTs: last.ts,
+        todayKwh: summarizeDhw(rows, today, now).kwh,
+        yesterdayKwh: summarizeDhw(rows, yesterday, sameTimeYesterday(now)).kwh,
+      };
+    }
   }
 
   // --- the house (SolarEdge, about 2 hours late): today up to the last quarter, the last 24 h ---
