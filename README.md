@@ -13,7 +13,7 @@ Monitoraggio di una pompa di calore **Vaillant aroTHERM** con centralina **multi
   - kWh per grado-giorno, con il meteo di Open-Meteo;
   - anomalie: cicli brevi, salto mandata/ritorno, mandata sopra la richiesta, resistenza accesa, perdita del bus;
   - il "regime basso" della pompa di calore (circa 0,3 kW invece di 0,5–0,6).
-- **Dashboard** web (TypeScript e uPlot) e **report email delle 8** con l'API di Resend.
+- **Dashboard** web (Svelte 5 e uPlot, in `web/`, un pacchetto a sé) e **report email delle 8** con l'API di Resend.
 - **Monitoraggio:** battiti verso Healthchecks.io per l'app e per il bus.
 - **Acqua calda (facoltativo):** consumi, cicli del compressore e accensioni della resistenza di una pompa di calore per l'acqua calda, letti ogni minuto da una presa Tuya con misura di potenza in rete locale, in sola lettura ([`src/tuya/`](src/tuya/)). Con una seconda presa sulla pompa di ricircolo: avvii della pompa e un avviso se resta accesa oltre 20 minuti.
 - **Fotovoltaico (facoltativo):** produzione, scambio con la rete e batterie di un impianto SolarEdge, a quarti d'ora, dall'API cloud in sola lettura ([`src/solaredge/`](src/solaredge/), impostazioni in [`deploy/.env.example`](deploy/.env.example)). Ne ricava il consumo della casa.
@@ -37,6 +37,7 @@ Serve Node.js 24.
 
 ```sh
 npm ci
+npm ci --prefix web   # gli strumenti della dashboard (Svelte, esbuild, svelte-check)
 npm run dev        # dashboard su http://localhost:3000, con un ebusd simulato e 7 giorni di storico sintetico
 npm test           # node --test
 npm run typecheck

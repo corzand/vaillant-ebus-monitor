@@ -3,11 +3,12 @@
 
 # --- build: dashboard bundle (needs the dev dependencies) ---------------------------------
 FROM node:24-slim AS build
-WORKDIR /app
-COPY package.json package-lock.json ./
+# The dashboard is its own package (Svelte, esbuild): only its built files go into the image.
+WORKDIR /app/web
+COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY web ./web
-RUN npm run build:web
+COPY web ./
+RUN npm run build
 
 # --- runtime: Node runs the TypeScript sources directly (type stripping), no build step ---
 FROM node:24-slim
