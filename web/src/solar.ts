@@ -18,6 +18,8 @@ export interface SolarRow {
   loadWh: number | null;
   /** Car charging recognised in the quarter; null = none. */
   ev: { car: string; certainty: string; session: number; wh: number } | null;
+  /** With a tariff: what the quarter's grid import cost, VAT included (null before the tariff or without data). */
+  costEur?: number | null;
 }
 
 /** The heat-pump electric power as `/api/series` gives it: minute readings, or hourly averages over two days. */

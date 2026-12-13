@@ -36,6 +36,20 @@ process.env['DB_PATH'] ??= './data/dev.db';
 process.env['SOLAREDGE_CLIENT_ID'] ??= 'dev';
 process.env['SOLAREDGE_CLIENT_SECRET'] ??= 'dev';
 process.env['SOLAREDGE_SITE_ID'] ??= '0';
+// An invented tariff with round prices, priced by band, for the "Spesa elettrica" section.
+const DEV_TARIFF: Record<string, string> = {
+  TARIFF_ENERGY_EUR_KWH: '0.12/0.11/0.10',
+  TARIFF_DISPATCH_EUR_KWH: '0.015',
+  TARIFF_SUPPLY_EUR_YEAR: '72',
+  TARIFF_NETWORK_EUR_KWH: '0.015',
+  TARIFF_NETWORK_EUR_YEAR: '23',
+  TARIFF_NETWORK_EUR_KW_YEAR: '24',
+  TARIFF_POWER_KW: '4.5',
+  TARIFF_SYSTEM_EUR_KWH: '0.03',
+  TARIFF_EXCISE_EUR_KWH: '0.0227',
+  TARIFF_EXPORT_EUR_KWH: '0.10',
+};
+for (const [name, value] of Object.entries(DEV_TARIFF)) process.env[name] ??= value;
 const FAKE_PLUG_PORT = 8098;
 const FAKE_PUMP_PORT = 8097;
 const fakePlug = new FakeTuyaPlug();

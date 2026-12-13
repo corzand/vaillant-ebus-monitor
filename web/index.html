@@ -71,6 +71,15 @@
         <div id="chart-battery" class="chart"></div>
       </section>
 
+      <!-- Shown only when the server has an electricity tariff (GET /api/solar answers with `cost`). -->
+      <section id="cost-section" aria-labelledby="cost-title" hidden>
+        <h2 id="cost-title">Spesa elettrica</h2>
+        <div id="cost-cards" class="cards totals"></div>
+        <h3>Voci come in bolletta</h3>
+        <div id="cost-bill" class="table-wrap"></div>
+        <p id="cost-note" class="hint"></p>
+      </section>
+
       <!-- Shown only when the server reads the water-heater plug (GET /api/dhw answers). -->
       <section id="dhw-section" aria-labelledby="dhw-title" hidden>
         <h2 id="dhw-title">Acqua calda (aroSTOR)</h2>

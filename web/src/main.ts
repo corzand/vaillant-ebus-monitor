@@ -18,6 +18,7 @@ import {
 } from './period';
 import { bucketSeconds, heatPumpQuarters, houseStack, plugQuarters, QUARTER, quarterKw, solarTotals, type SolarRow } from './solar';
 import { withGaps, type DhwAnswer } from './dhw';
+import { BANDS, billSections, euro, splitCost, type PeriodCost } from './cost';
 
 // --- API types (mirror of the server answers) ------------------------------------------------
 
@@ -539,6 +540,8 @@ interface SolarAnswer {
   /** Cars whose charging is recognised, in their order (EV_CARS); empty = none. */
   cars: string[];
   rows: SolarRow[];
+  /** The period's electricity bill when the server has a tariff (TARIFF_*); null or missing = none. */
+  cost?: PeriodCost | null;
 }
 
 /** Colours of the cars' bars, in the order of EV_CARS. */
@@ -559,12 +562,14 @@ async function loadSolar(span: Span): Promise<SolarAnswer | null> {
 function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredEvent[], span: Span, dhw: DhwAnswer | null): void {
   const section = $('solar-section');
   section.hidden = solar === null;
+  $('cost-section').hidden = !solar?.cost;
   if (solar === null) return;
 
   const rows = solar.rows;
   const quarters = rows.map((r) => r.ts);
   const hp = heatPumpQuarters({ ts: series.ts, values: series.values['electricPower'] ?? [], resolution: series.resolution }, quarters);
   const waterHeater = dhw ? plugQuarters(dhw.series, quarters) : null;
+  if (solar.cost) renderCost(solar.cost, rows, hp, waterHeater, solar.cars, span);
   const chartSeries = (values: Record<string, (number | null)[]>): Series => ({ ts: quarters, values, resolution: 'raw' });
   // The house consumption as stacked bars: heating heat pump, hot-water heat pump, each car's
   // charging, rest of the house. Each bar is drawn from zero to its running total, the tallest
@@ -697,6 +702,91 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
   }
   if (st.lastError) parts.push(` Ultimo errore: ${st.lastError}.`);
   note.replaceChildren(...parts);
+}
+
+// --- electricity cost ----------------------------------------------------------------------
+
+const dateOnly = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+
+/**
+ * The period's electricity bill: the total, the energy taken from the grid and the fixed charges, the
+ * energy's cost split among heating, hot water, each car and the rest, the export's value, the latest
+ * quarter, and the bill's sections.
+ */
+function renderCost(cost: PeriodCost, rows: SolarRow[], heatingKw: (number | null)[], hotWaterKw: (number | null)[] | null, cars: string[], span: Span): void {
+  const cards: HTMLElement[] = [];
+  const note: string[] = [];
+  const share = (part: number) => (cost.variableEur > 0 ? `${fmt((part / cost.variableEur) * 100, 0)}% della spesa per l'energia` : undefined);
+  if (cost.last && cost.from !== null && cost.to !== null && cost.rates) {
+    const days = (cost.to - cost.from) / 86_400;
+    const net = cost.exportEur !== null && cost.exportEur >= 0.005 ? ` · al netto dell'immissione ${euro(cost.totalEur - cost.exportEur, 2)}` : '';
+    cards.push(card('Spesa del periodo', euro(cost.totalEur, 2), `IVA inclusa · ${euro(cost.totalEur / Math.max(days, 1 / 96), 2)} al giorno${net}`));
+    const bands = BANDS.filter((b) => cost.bands[b].kwh > 0)
+      .map((b) => `${b} ${fmt((cost.bands[b].kwh / cost.importKwh) * 100, 0)}%`)
+      .join(' · ');
+    cards.push(
+      card(
+        'Energia dalla rete',
+        euro(cost.variableEur, 2),
+        `${fmt(cost.importKwh, cost.importKwh < 10 ? 2 : 0)} kWh${cost.importKwh > 0 ? ` a ${euro(cost.variableEur / cost.importKwh, 3)}/kWh tutto compreso` : ''}${bands ? ` · ${bands}` : ''}`,
+      ),
+    );
+    cards.push(card('Quote fisse e potenza', euro(cost.fixedEur, 2), `${euro(cost.rates.fixedEurPerDay, 2)} al giorno, qualunque sia il consumo`));
+    const split = splitCost(rows, heatingKw, hotWaterKw ?? [], cars);
+    cards.push(card('Riscaldamento (aroTHERM)', euro(split.heating, 2), share(split.heating)));
+    if (hotWaterKw) cards.push(card('Acqua calda (aroSTOR)', euro(split.hotWater, 2), share(split.hotWater)));
+    for (const name of cars) cards.push(card(`Ricariche ${name}`, euro(split.cars[name] ?? 0, 2), share(split.cars[name] ?? 0)));
+    cards.push(card('Resto della casa', euro(split.rest, 2), share(split.rest)));
+    if (cost.exportEur !== null) {
+      const rate = cost.rates.exportEurPerKwh;
+      cards.push(
+        card(
+          'Valore dell\'immissione',
+          euro(cost.exportEur, 2),
+          `${fmt(cost.exportKwh, cost.exportKwh < 10 ? 2 : 0)} kWh immessi${rate ? ` a ${euro(rate.F1, 3)}/kWh` : ''} · non tolto dalla spesa`,
+        ),
+      );
+    }
+    const last = cost.last;
+    cards.push(
+      card(
+        'Ultimo quarto d\'ora',
+        euro(last.eur, 3),
+        `${clock.format(new Date(last.ts * 1000))}–${clock.format(new Date((last.ts + QUARTER) * 1000))} · ${
+          last.importKwh > 0 ? `${fmt(last.importKwh, 2)} kWh dalla rete in ${last.band} · al ritmo di ${euro(last.eur * 4, 2)}/h` : 'niente dalla rete: la casa va a fotovoltaico e batterie'
+        }`,
+      ),
+    );
+
+    const table = el('table');
+    table.append(el('thead'), el('tbody'));
+    const head = el('tr');
+    head.append(el('th', 'Voce'), el('th', 'Euro'));
+    table.tHead!.append(head);
+    const body = table.tBodies[0]!;
+    for (const s of [...billSections(cost.items), { label: 'Totale', eur: cost.totalEur }]) {
+      const row = el('tr');
+      row.append(el('td', s.label), el('td', euro(s.eur, 2)));
+      body.append(row);
+    }
+    $('cost-bill').replaceChildren(table);
+
+    const prices = BANDS.map((b) => cost.rates!.eurPerKwh[b]);
+    const sameInBands = prices.every((p) => Math.abs(p - prices[0]!) < 1e-9);
+    note.push(
+      `Spesa dal ${dateTime.format(new Date(cost.from * 1000))} alle ${dateTime.format(new Date(cost.to * 1000))}, l'ultimo quarto d'ora arrivato da SolarEdge.`,
+      `Prezzi in vigore: ${sameInBands ? `${euro(prices[0]!, 4)}/kWh` : BANDS.map((b, i) => `${b} ${euro(prices[i]!, 4)}/kWh`).join(', ')} tutto compreso (energia, dispacciamento, trasporto, oneri di sistema, accise e IVA) e ${euro(cost.rates.fixedEurPerDay, 2)} al giorno di quote fisse e potenza.`,
+      'La spesa per l\'energia è divisa quarto d\'ora per quarto d\'ora in proporzione ai consumi, come il fotovoltaico e le batterie; le quote fisse non sono divise.',
+    );
+  } else {
+    $('cost-bill').replaceChildren();
+    note.push('Nessun quarto d\'ora con prelievo noto e tariffa configurata nel periodo.');
+  }
+  if (cost.tariffFrom !== null && span.from < cost.tariffFrom) {
+    note.push(`La tariffa è configurata dal ${dateOnly.format(new Date(cost.tariffFrom * 1000))}: prima la spesa non è calcolata.`);
+  }
+  $('cost-cards').replaceChildren(...cards);
+  $('cost-note').textContent = note.join(' ');
 }
 
 // --- water heater (aroSTOR) ----------------------------------------------------------------
