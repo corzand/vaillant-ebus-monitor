@@ -6,7 +6,6 @@ import type { Interval, UnixSeconds } from '../analytics/types.ts';
 import type { Forecast, ForecastCheck } from './forecast.ts';
 
 /** Old setup, 1–8 November 2026: ~33 kWh electric over 77.5 degree-days (Open-Meteo, mean 10.3 °C). */
-export const OLD_SETUP = { kwhPerDay: 33 / 8, kwhPerDegreeDay: 33 / 77.5 } as const;
 
 /** Maximum interval between two readings still integrated (3 polls). */
 export const MAX_GAP_SEC = 180;
@@ -25,8 +24,8 @@ const COUNTER_SETTLE_SEC = 30 * 60;
 
 /**
  * The calendar day whose consumption the controller counter added at the midnight inside the report window.
- * This is the reference measure for kWh per degree-day and for the comparison with the old setup, which was
- * measured with the same counter (investigation of 16 Nov 2026, NOTES.md "Due misure dell'energia elettrica").
+ * This is the reference measure for kWh per degree-day: the same counter the controller's display shows
+ * (investigation of 16 Nov 2026).
  */
 export interface CounterDay {
   /** Local calendar day (YYYY-MM-DD), the day before the report date. */
@@ -88,7 +87,7 @@ export interface DailyReport {
   cycles: CycleSummary;
   meanFlowRunning: number | null;
   anomalies: Record<string, number>;
-  comparison: { previousKwhPerDegreeDay: number | null; oldSetupKwhPerDegreeDay: number };
+  comparison: { previousKwhPerDegreeDay: number | null };
   /** Electric energy expected in the next report window (set by buildDailyReport). */
   forecast: Forecast | null;
   /** The previous report's forecast against this window's energy (set by buildDailyReport). */
@@ -173,7 +172,7 @@ export function computeDailyReport(input: DailyInput): DailyReport {
     anomalies: input.anomalies,
     counterDay,
     counterRecent: null,
-    comparison: { previousKwhPerDegreeDay: input.previous?.kwhPerDegreeDay ?? null, oldSetupKwhPerDegreeDay: OLD_SETUP.kwhPerDegreeDay },
+    comparison: { previousKwhPerDegreeDay: input.previous?.kwhPerDegreeDay ?? null },
     forecast: null,
     forecastCheck: null,
   };
