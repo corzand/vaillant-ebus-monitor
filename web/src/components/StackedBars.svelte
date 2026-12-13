@@ -20,6 +20,9 @@
     unit,
     digits = 1,
     lineLabel = undefined,
+    lineUnit = undefined,
+    lineColor = '--pv',
+    label = 'Consumi della casa, divisi per parte',
     height = 220,
     still = false,
     onopen = () => {},
@@ -30,6 +33,11 @@
     unit: string;
     digits?: number;
     lineLabel?: string | undefined;
+    /** The line has its own scale, on the right, in this unit; unset: the bars' scale. */
+    lineUnit?: string | undefined;
+    lineColor?: string;
+    /** What the chart shows, for screen readers. */
+    label?: string;
     height?: number;
     /** A picture only: bars are not touched one by one (the chart as a whole is a link). */
     still?: boolean;
@@ -37,19 +45,22 @@
   } = $props();
 
   const HEIGHT = $derived(height);
-  const M = { top: 8, right: 8, bottom: 22, left: 44 };
+  const M = $derived({ top: 8, right: lineUnit ? 36 : 8, bottom: 22, left: 44 });
 
   let width = $state(600);
   let selected = $state<number | null>(null);
 
   const number = (v: number, d = digits) => v.toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d });
   const totals = $derived(bars.map((b) => b.values.reduce((a, v) => a + v, 0)));
-  const top = $derived(niceMax(Math.max(0, ...totals, ...bars.map((b) => b.line ?? 0))));
+  const lineValues = $derived(bars.map((b) => b.line ?? 0));
+  const top = $derived(niceMax(Math.max(0, ...totals, ...(lineUnit ? [] : lineValues))));
+  const lineTop = $derived(lineUnit ? niceMax(Math.max(0, ...lineValues)) : top);
   const plotW = $derived(Math.max(10, width - M.left - M.right));
   const plotH = $derived(HEIGHT - M.top - M.bottom);
   const step = $derived(bars.length > 0 ? plotW / bars.length : plotW);
   const gap = $derived(Math.min(2, step * 0.15));
   const y = (v: number) => M.top + plotH - (v / top) * plotH;
+  const yLine = (v: number) => M.top + plotH - (v / lineTop) * plotH;
   const ticks = $derived([0, 0.25, 0.5, 0.75, 1].map((f) => f * top));
   const labelEvery = $derived(Math.max(1, Math.ceil(52 / step)));
 
@@ -62,7 +73,7 @@
 
   const linePath = $derived(
     bars
-      .map((b, i) => (b.line === null ? null : `${M.left + i * step + step / 2},${y(b.line)}`))
+      .map((b, i) => (b.line === null ? null : `${M.left + i * step + step / 2},${yLine(b.line)}`))
       .reduce((path: string, p, i, all) => (p === null ? path : `${path}${path === '' || all[i - 1] === null ? 'M' : 'L'}${p}`), ''),
   );
 
@@ -94,11 +105,16 @@
   {#if bars.length === 0}
     <p class="empty">Nessun dato nel periodo</p>
   {:else}
-    <svg {width} height={HEIGHT} role="img" aria-label="Consumi della casa per {bucket === 'month' ? 'mese' : bucket === 'day' ? 'giorno' : 'ora'}, divisi per parte">
+    <svg {width} height={HEIGHT} role="img" aria-label="{label}, per {bucket === 'month' ? 'mese' : bucket === 'day' ? 'giorno' : 'ora'}">
       {#each ticks as t (t)}
         <line class="grid" x1={M.left} x2={M.left + plotW} y1={y(t)} y2={y(t)} />
         <text class="axis" x={M.left - 6} y={y(t)} text-anchor="end" dominant-baseline="middle">{number(t, t < 10 && top <= 10 ? 1 : 0)}</text>
       {/each}
+      {#if lineUnit}
+        {#each [0, 0.5, 1] as f (f)}
+          <text class="axis" x={M.left + plotW + 6} y={yLine(f * lineTop)} dominant-baseline="middle" style="fill: var({lineColor})">{number(f * lineTop, lineTop <= 10 ? 1 : 0)}</text>
+        {/each}
+      {/if}
       {#each bars as bar, i (bar.ts)}
         {@const x = M.left + i * step + gap / 2}
         {#if still}
@@ -122,7 +138,7 @@
         {/if}
       {/each}
       {#if linePath}
-        <path class="line" d={linePath} />
+        <path class="line" d={linePath} style="stroke: var({lineColor})" />
       {/if}
     </svg>
   {/if}
@@ -132,7 +148,7 @@
       <li><span class="swatch" style="background: var({part.color})"></span>{part.label}</li>
     {/each}
     {#if lineLabel}
-      <li><span class="swatch line-swatch"></span>{lineLabel}</li>
+      <li><span class="swatch line-swatch" style="background: var({lineColor})"></span>{lineLabel}{lineUnit ? ` (${lineUnit}, scala a destra)` : ''}</li>
     {/if}
   </ul>
 
@@ -147,7 +163,7 @@
           {/if}
         {/each}
         {#if lineLabel && bar.line !== null}
-          <li><span class="swatch line-swatch"></span>{lineLabel}: {number(bar.line)} {unit}</li>
+          <li><span class="swatch line-swatch" style="background: var({lineColor})"></span>{lineLabel}: {number(bar.line)} {lineUnit ?? unit}</li>
         {/if}
       </ul>
       {#if finer[bucket]}

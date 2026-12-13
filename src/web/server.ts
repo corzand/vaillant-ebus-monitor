@@ -14,6 +14,7 @@ import type { TariffProvider } from '../tariff/arera.ts';
 import { periodCost } from '../tariff/tariff.ts';
 import type { Bucket } from '../analytics/house.ts';
 import { lastScan } from '../offers/scan.ts';
+import { cyclesAnswer } from './cycles.ts';
 import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
 import { overviewAnswer } from './overview.ts';
 import { DHW_DEVICE, plugRows, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
@@ -137,6 +138,11 @@ export function createWebServer(deps: WebDeps): Server {
       const { from, to } = span(url, 30 * 24 * 3600);
       const kinds = url.searchParams.get('kinds')?.split(',').filter(Boolean);
       return listEvents(deps.db, from, to, kinds);
+    },
+    // The compressor cycles of the span (default: the last 7 days), newest first, with energy and temperatures.
+    'GET /api/cycles': (_req, url) => {
+      const { from, to } = span(url, 7 * 24 * 3600);
+      return cyclesAnswer(deps.db, from, to);
     },
     'GET /api/daily': (_req, url) => listDailyReports(deps.db, url.searchParams.get('from') ?? '0000-00-00', url.searchParams.get('to') ?? '9999-99-99'),
     'POST /api/notes': async (req) => addNote(deps, await readJson(req)),
