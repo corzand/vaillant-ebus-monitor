@@ -75,7 +75,7 @@
       inset: auto 0 0 0;
       z-index: 30;
       margin: 0;
-      padding: 0 0 env(safe-area-inset-bottom);
+      padding: 0;
       display: grid;
       grid-template-columns: repeat(5, 1fr);
       gap: 0;
@@ -116,7 +116,7 @@
 
     /* Room for the bar under the last section. */
     :global(body) {
-      padding-bottom: calc(56px + env(safe-area-inset-bottom));
+      padding-bottom: 56px;
     }
   }
 </style>
