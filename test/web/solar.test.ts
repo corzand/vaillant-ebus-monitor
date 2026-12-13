@@ -13,6 +13,7 @@ import { SolarSync, storeQuarters } from '../../src/solaredge/sync.ts';
 import { openDb, type Db } from '../../src/store/db.ts';
 import { Store } from '../../src/store/store.ts';
 import { createWebServer } from '../../src/web/server.ts';
+import { tariffConfig } from '../../src/config.ts';
 
 const NOW = Math.floor(Date.now() / 1000);
 const QUARTER = Math.floor((NOW - 3600) / 900) * 900;
@@ -25,12 +26,13 @@ describe('web server, photovoltaic routes', () => {
   let without: string;
   let tokenCalls = 0;
 
-  const listen = async (solar?: SolarSync) => {
+  let withTariff: string;
+  const listen = async (solar?: SolarSync, tariff?: ReturnType<typeof tariffConfig>) => {
     const tk = new TimeKeeper(() => true);
     const store = new Store(db, {}, tk, { maxPendingSec: 3600 });
     const acquisition = { health: () => ({ ok: true }), latest: () => undefined } as unknown as Acquisition;
     const staticDir = join(dir, 'dist');
-    const server = createWebServer({ db, store, acquisition, catalog: {}, timeKeeper: tk, staticDir, log: silentLogger, ...(solar ? { solar } : {}) });
+    const server = createWebServer({ db, store, acquisition, catalog: {}, timeKeeper: tk, staticDir, log: silentLogger, ...(solar ? { solar } : {}), ...(tariff ? { tariff } : {}) });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     servers.push(server);
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -57,6 +59,7 @@ describe('web server, photovoltaic routes', () => {
     });
     withSolar = await listen(solar);
     without = await listen();
+    withTariff = await listen(solar, tariffConfig({ TARIFF_ENERGY_EUR_KWH: '0.20', TARIFF_SUPPLY_EUR_YEAR: '120', TARIFF_VAT: '0.10' }));
   });
 
   after(async () => {
@@ -79,6 +82,19 @@ describe('web server, photovoltaic routes', () => {
     assert.equal(body.rows[0].ev, null);
     assert.deepEqual(body.cars, []);
     assert.equal(body.status.authorized, false);
+    assert.equal(body.cost, null, 'no tariff, no cost');
+    assert.equal(body.rows[0].costEur, undefined);
+  });
+
+  it('with a tariff, gives each quarter its cost and the period its bill', async () => {
+    const body = (await (await fetch(`${withTariff}/api/solar?from=${QUARTER}&to=${NOW}`)).json()) as any;
+    assert.ok(Math.abs(body.rows[0].costEur - 0.1 * 0.2 * 1.1) < 1e-12);
+    assert.ok(Math.abs(body.cost.variableEur - 0.022) < 1e-12);
+    assert.equal(body.cost.last.ts, QUARTER);
+    assert.equal(body.cost.from, QUARTER);
+    assert.equal(body.cost.to, QUARTER + 900);
+    assert.ok(body.cost.fixedEur > 0 && body.cost.fixedEur < 0.01, 'a quarter of 120 €/year');
+    assert.ok(Math.abs(body.cost.totalEur - body.cost.variableEur - body.cost.fixedEur) < 1e-12);
   });
 
   it('sends the browser to SolarEdge and accepts only its own callback', async () => {

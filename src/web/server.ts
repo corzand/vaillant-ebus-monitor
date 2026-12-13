@@ -10,6 +10,7 @@ import type { Logger } from '../log.ts';
 import { buildPeriodSummary } from '../report/period.ts';
 import { buildToday } from '../report/today.ts';
 import { solarRows, type SolarSync } from '../solaredge/sync.ts';
+import { periodCost, type Tariff } from '../tariff/tariff.ts';
 import { DHW_DEVICE, plugRows, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
 import { quarterAverages, summarizeDhw, summarizeRecirc } from '../tuya/summary.ts';
 import type { Db } from '../store/db.ts';
@@ -40,6 +41,8 @@ export interface WebDeps {
   solar?: SolarSync;
   /** Names of the cars whose charging is recognised (EV_CARS), in their order; unset = none. */
   cars?: readonly string[];
+  /** The electricity tariff: the grid quarters get their cost; unset = no cost. */
+  tariff?: Tariff;
   /** Plugs of the water heater and of its recirculation pump; each unset = not configured. */
   plugs?: { dhw?: PlugReader; recirc?: PlugReader };
 }
@@ -112,11 +115,16 @@ export function createWebServer(deps: WebDeps): Server {
     },
     'GET /api/daily': (_req, url) => listDailyReports(deps.db, url.searchParams.get('from') ?? '0000-00-00', url.searchParams.get('to') ?? '9999-99-99'),
     'POST /api/notes': async (req) => addNote(deps, await readJson(req)),
-    // Photovoltaic quarters (Wh) with the derived house consumption, and the state of the SolarEdge link.
+    // Photovoltaic quarters (Wh) with the derived house consumption, and the state of the SolarEdge link;
+    // with a tariff, the cost of the grid import.
     'GET /api/solar': (_req, url) => {
       const solar = requireSolar(deps);
       const { from, to } = span(url, 24 * 3600);
-      return { status: solar.status(nowSec()), cars: deps.cars ?? [], rows: solarRows(deps.db, from, to, solar.gridCorrection) };
+      const rows = solarRows(deps.db, from, to, solar.gridCorrection);
+      if (!deps.tariff) return { status: solar.status(nowSec()), cars: deps.cars ?? [], rows, cost: null };
+      // With a tariff: each quarter's cost of the import (VAT included) and the period's bill.
+      const { perQuarter, summary } = periodCost(deps.tariff, rows, from, to);
+      return { status: solar.status(nowSec()), cars: deps.cars ?? [], rows: rows.map((r, i) => ({ ...r, costEur: perQuarter[i] })), cost: summary };
     },
     // Water heater (aroSTOR) from its plug: totals of the period and power, per minute up to two days, per quarter beyond.
     'GET /api/dhw': (_req, url) => {

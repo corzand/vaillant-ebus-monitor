@@ -1,9 +1,10 @@
 import { dirname, join } from 'node:path';
 import type { ChargingConfig } from './analytics/ev-charging.ts';
-import { HOME_TIME_ZONE, localToUtc } from './analytics/time.ts';
+import { HOME_TIME_ZONE, localDate, localToUtc } from './analytics/time.ts';
 import type { MailConfig } from './notify/notifier.ts';
 import type { GridCorrection } from './solaredge/grid.ts';
 import type { SolarEdgeConfig } from './solaredge/sync.ts';
+import { parseSchedule, type KwhCharge, type Schedule, type Tariff, type YearCharge } from './tariff/tariff.ts';
 import type { PlugConfig } from './tuya/plug.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
 
@@ -58,6 +59,8 @@ export interface Config {
    * Unset = not recognised.
    */
   charging: ChargingConfig | undefined;
+  /** The electricity tariff (TARIFF_*), for the cost of the grid import; unset = no cost shown. */
+  tariff: Tariff | undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -96,7 +99,58 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...optional('recirc', plugConfig(env, 'TUYA_RECIRC')),
     },
     charging: chargingConfig(env),
+    tariff: tariffConfig(env),
   };
+}
+
+const TARIFF_KWH: Record<KwhCharge, string> = {
+  energy: 'TARIFF_ENERGY_EUR_KWH',
+  dispatch: 'TARIFF_DISPATCH_EUR_KWH',
+  network: 'TARIFF_NETWORK_EUR_KWH',
+  system: 'TARIFF_SYSTEM_EUR_KWH',
+  excise: 'TARIFF_EXCISE_EUR_KWH',
+};
+const TARIFF_YEAR: Record<YearCharge, string> = {
+  supplyFixed: 'TARIFF_SUPPLY_EUR_YEAR',
+  networkFixed: 'TARIFF_NETWORK_EUR_YEAR',
+  systemFixed: 'TARIFF_SYSTEM_EUR_YEAR',
+};
+
+/**
+ * The tariff, from TARIFF_* (see deploy/.env.example): each a schedule, `[YYYY-MM-DD:]value,...`.
+ * TARIFF_ENERGY_EUR_KWH is required and its first date starts the tariff; every other schedule must
+ * cover it from there. Unset everywhere = no tariff.
+ */
+export function tariffConfig(env: NodeJS.ProcessEnv): Tariff | undefined {
+  const names = [...Object.values(TARIFF_KWH), ...Object.values(TARIFF_YEAR), 'TARIFF_NETWORK_EUR_KW_YEAR', 'TARIFF_POWER_KW', 'TARIFF_VAT', 'TARIFF_EXPORT_EUR_KWH'];
+  if (!names.some((n) => env[n])) return undefined;
+  if (!env['TARIFF_ENERGY_EUR_KWH']) throw new Error('TARIFF_ENERGY_EUR_KWH is required with the other TARIFF_ settings');
+  const schedule = (name: string, bands = false) => (env[name] ? parseSchedule(name, env[name]!, { bands }) : []);
+  const kwh = Object.fromEntries(Object.entries(TARIFF_KWH).map(([k, n]) => [k, schedule(n, true)])) as Record<KwhCharge, Schedule>;
+  const year = Object.fromEntries(Object.entries(TARIFF_YEAR).map(([k, n]) => [k, schedule(n)])) as Record<YearCharge, Schedule>;
+  const powerEurPerKwYear = schedule('TARIFF_NETWORK_EUR_KW_YEAR');
+  const powerKw = schedule('TARIFF_POWER_KW');
+  const vat = env['TARIFF_VAT'] ? schedule('TARIFF_VAT') : parseSchedule('TARIFF_VAT', '0.10');
+  const exportValue = env['TARIFF_EXPORT_EUR_KWH'] ? schedule('TARIFF_EXPORT_EUR_KWH', true) : undefined;
+  const start = kwh.energy[0]!.from;
+
+  if (powerEurPerKwYear.length > 0 && powerKw.length === 0) throw new Error('TARIFF_NETWORK_EUR_KW_YEAR needs TARIFF_POWER_KW');
+  if (powerKw.some((s) => s.values[0] <= 0)) throw new Error('TARIFF_POWER_KW must be positive');
+  if (vat.some((s) => !(s.values[0] >= 0 && s.values[0] < 1))) throw new Error('TARIFF_VAT is a rate between 0 and 1, e.g. 0.10');
+  if (kwh.energy.some((s) => s.values.some((v) => v < 0))) throw new Error('TARIFF_ENERGY_EUR_KWH cannot be negative');
+  const covered: [string, Schedule][] = [
+    ...Object.entries(TARIFF_KWH).map(([k, n]): [string, Schedule] => [n, kwh[k as KwhCharge]]),
+    ...Object.entries(TARIFF_YEAR).map(([k, n]): [string, Schedule] => [n, year[k as YearCharge]]),
+    ['TARIFF_NETWORK_EUR_KW_YEAR', powerEurPerKwYear],
+    ['TARIFF_POWER_KW', powerKw],
+    ['TARIFF_VAT', vat],
+  ];
+  for (const [name, s] of covered) {
+    if (s.length > 0 && s[0]!.from > start) {
+      throw new Error(`${name} starts after TARIFF_ENERGY_EUR_KWH: give it a value from ${Number.isFinite(start) ? localDate(start) : 'the start'} (0 if there is none)`);
+    }
+  }
+  return { start, kwh, year, powerEurPerKwYear, powerKw, vat, ...(exportValue ? { export: exportValue } : {}) };
 }
 
 /**
