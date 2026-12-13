@@ -36,6 +36,20 @@ export function dailyAt(hour: number, minute: number, fn: () => void): () => voi
   }, fn);
 }
 
+/** Every week on `weekday` (0 = Sunday … 6 = Saturday) at the given local time. */
+export function weeklyAt(weekday: number, hour: number, minute: number, fn: () => void): () => void {
+  return scheduleNext((now) => nextWeekly(now, weekday, hour, minute), fn);
+}
+
+/** Next occurrence of `weekday` at hh:mm local time, strictly after `now`. */
+export function nextWeekly(now: Date, weekday: number, hour: number, minute: number): Date {
+  const next = new Date(now);
+  next.setHours(hour, minute, 0, 0);
+  next.setDate(next.getDate() + ((weekday - next.getDay() + 7) % 7));
+  if (next <= now) next.setDate(next.getDate() + 7);
+  return next;
+}
+
 /** Every `minutes` minutes, aligned on the hour plus `offset` (e.g. every 15 minutes at :02, :17, …). */
 export function everyMinutes(minutes: number, offset: number, fn: () => void): () => void {
   return scheduleNext((now) => {

@@ -21,7 +21,8 @@ import type { Store } from '../store/store.ts';
 import { fetchForecast, fetchRecent, storeWeather, type HourlyTemp } from '../weather/open-meteo.ts';
 import { runAnalysis, runRetention, type LowRegimeEvent } from './analysis.ts';
 import { runHourlyAggregation } from './hourly.ts';
-import { dailyAt, everyMinutes, hourlyAt } from './schedule.ts';
+import { formatOffersMail, scanOffers } from '../offers/scan.ts';
+import { dailyAt, everyMinutes, hourlyAt, weeklyAt } from './schedule.ts';
 
 /** Anomalies worth an email as soon as they appear; the others go in the daily report. */
 const URGENT_ANOMALIES = new Set(['heater_on', 'controller_error']);
@@ -75,6 +76,8 @@ export class Jobs {
       // Every hour, but SolarSync updates only every SOLAREDGE_INTERVAL_MIN (credits are limited).
       hourlyAt(37, () => void this.solar()),
       everyMinutes(1, 0, () => void this.plugs()),
+      // New offers mostly start on Tuesday, Thursday or Friday at midnight; the portal's file of the day is out at 01:00.
+      weeklyAt(5, 7, 30, () => void this.offers()),
     );
     void this.startup();
   }
@@ -216,6 +219,27 @@ export class Jobs {
       if (result.action === 'updated') this.charging();
     } catch (err) {
       this.d.log('error', 'solaredge update failed', { error: (err as Error).message });
+    }
+  }
+
+  /**
+   * The weekly scan of the Portale Offerte, mailed: the cheapest fixed-price offers against the
+   * current tariff. Tried again an hour later when the portal does not answer, then reported.
+   */
+  async offers(attempt = 1): Promise<void> {
+    const { offers, tariff, solarEdge } = this.d.config;
+    const now = this.now();
+    if (!offers || !tariff || !this.d.solar || now === null) return;
+    try {
+      const result = await scanOffers({ db: this.d.db, tariff, offers, ...(solarEdge?.gridCorrection ? { gridCorrection: solarEdge.gridCorrection } : {}) }, now);
+      this.d.log('info', 'offers scanned', { day: result.day, compared: result.counts.compared, current: Math.round(result.current.total), best: result.best[0] ? Math.round(result.best[0].cost.total) : null });
+      const mail = formatOffersMail(result);
+      await this.d.notifier.send(mail.subject, mail.text);
+    } catch (err) {
+      const error = (err as Error).message;
+      this.d.log('warn', 'offers scan failed', { attempt, error });
+      if (attempt < 2) setTimeout(() => void this.offers(attempt + 1), 3600_000).unref();
+      else await this.d.notifier.send('offerte luce: scansione non riuscita', `La scansione settimanale del Portale Offerte non è riuscita: ${error}. Riprova la settimana prossima.`);
     }
   }
 
