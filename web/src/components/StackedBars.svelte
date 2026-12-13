@@ -25,6 +25,7 @@
     label = 'Consumi della casa, divisi per parte',
     height = 220,
     still = false,
+    compare = undefined,
     onopen = () => {},
   }: {
     bars: Bar[];
@@ -41,6 +42,8 @@
     height?: number;
     /** A picture only: bars are not touched one by one (the chart as a whole is a link). */
     still?: boolean;
+    /** For each bar, the total of the bar at the same position in the period compared with (null: no data); drawn hollow beside it. */
+    compare?: (number | null)[] | undefined;
     onopen?: (ts: number) => void;
   } = $props();
 
@@ -53,12 +56,14 @@
   const number = (v: number, d = digits) => v.toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d });
   const totals = $derived(bars.map((b) => b.values.reduce((a, v) => a + v, 0)));
   const lineValues = $derived(bars.map((b) => b.line ?? 0));
-  const top = $derived(niceMax(Math.max(0, ...totals, ...(lineUnit ? [] : lineValues))));
+  const top = $derived(niceMax(Math.max(0, ...totals, ...(lineUnit ? [] : lineValues), ...(compare ?? []).map((v) => v ?? 0))));
   const lineTop = $derived(lineUnit ? niceMax(Math.max(0, ...lineValues)) : top);
   const plotW = $derived(Math.max(10, width - M.left - M.right));
   const plotH = $derived(HEIGHT - M.top - M.bottom);
   const step = $derived(bars.length > 0 ? plotW / bars.length : plotW);
   const gap = $derived(Math.min(2, step * 0.15));
+  /** With a comparison each slot holds two bars: this period's, then the other one's, hollow. */
+  const barW = $derived(Math.max(1, compare ? (step - gap) / 2 : step - gap));
   const y = (v: number) => M.top + plotH - (v / top) * plotH;
   const yLine = (v: number) => M.top + plotH - (v / lineTop) * plotH;
   const ticks = $derived([0, 0.25, 0.5, 0.75, 1].map((f) => f * top));
@@ -96,7 +101,7 @@
     {@const below = bar.values.slice(0, p).reduce((a, v) => a + v, 0)}
     {@const value = bar.values[p] ?? 0}
     {#if value > 0}
-      <rect {x} y={y(below + value)} width={Math.max(1, step - gap)} height={Math.max(0, y(below) - y(below + value))} style="fill: var({part.color})" />
+      <rect {x} y={y(below + value)} width={barW} height={Math.max(0, y(below) - y(below + value))} style="fill: var({part.color})" />
     {/if}
   {/each}
 {/snippet}
@@ -133,6 +138,10 @@
             {@render stack(bar, x)}
           </g>
         {/if}
+        {@const other = compare?.[i] ?? null}
+        {#if other !== null && other > 0}
+          <rect class="other" x={x + barW} y={y(other)} width={Math.max(1, barW - 1)} height={Math.max(0, y(0) - y(other))} />
+        {/if}
         {#if i % labelEvery === 0}
           <text class="axis" x={M.left + i * step + step / 2} y={HEIGHT - 6} text-anchor="middle">{tick(bar.ts)}</text>
         {/if}
@@ -147,6 +156,9 @@
     {#each parts as part (part.id)}
       <li><span class="swatch" style="background: var({part.color})"></span>{part.label}</li>
     {/each}
+    {#if compare}
+      <li><span class="swatch other-swatch"></span>Periodo di confronto</li>
+    {/if}
     {#if lineLabel}
       <li><span class="swatch line-swatch" style="background: var({lineColor})"></span>{lineLabel}{lineUnit ? ` (${lineUnit}, scala a destra)` : ''}</li>
     {/if}
@@ -162,6 +174,10 @@
             <li><span class="swatch" style="background: var({part.color})"></span>{part.label}: {number(bar.values[p] ?? 0)} {unit}</li>
           {/if}
         {/each}
+        {#if compare}
+          {@const other = compare[selected] ?? null}
+          <li><span class="swatch other-swatch"></span>Periodo di confronto: {other === null ? 'nessun dato' : `${number(other)} ${unit}`}</li>
+        {/if}
         {#if lineLabel && bar.line !== null}
           <li><span class="swatch line-swatch" style="background: var({lineColor})"></span>{lineLabel}: {number(bar.line)} {lineUnit ?? unit}</li>
         {/if}
@@ -239,6 +255,18 @@
     border-radius: 2px;
     margin-right: 5px;
     vertical-align: -1px;
+  }
+
+  .other {
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 1;
+    pointer-events: none;
+  }
+
+  .other-swatch {
+    background: none;
+    border: 1px solid var(--muted);
   }
 
   .line-swatch {

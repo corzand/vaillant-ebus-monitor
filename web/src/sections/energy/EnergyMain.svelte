@@ -2,23 +2,28 @@
   import Card from '../../components/Card.svelte';
   import StackedBars from '../../components/StackedBars.svelte';
   import TimeChart from '../../components/TimeChart.svelte';
+  import { alignBars, change, comparison, comparisonPoints, cutToData, type Better, type Comparison, type Span } from '../../compare';
   import { BANDS, billSections, euro, monthName } from '../../cost';
   import { barSpan, crumbs, partsOf } from '../../energy-view';
   import { seasonStart } from '../../period';
   import { api, dateTime, fmt, nowSec, withUnit } from '../../lib/dom';
-  import { periodSpan, setPeriod } from '../../lib/state';
+  import { compareSpanStore, periodSpan, setPeriod } from '../../lib/state';
   import type { EnergyAnswer, StoredEvent } from '../../lib/types';
 
   let data = $state<EnergyAnswer | null | undefined>(undefined);
   let changes = $state<StoredEvent[]>([]);
   let error = $state<string | null>(null);
   let unit = $state<'kwh' | 'eur'>('kwh');
+  /** The period compared with, cut to the data of this one (SolarEdge is late); null: none, or still loading. */
+  let other = $state<{ data: EnergyAnswer | null; span: Span } | null>(null);
 
   // Each new span loads again; a late answer for an older span is dropped.
   $effect(() => {
     const span = $periodSpan;
+    const cmp = $compareSpanStore;
     let stale = false;
     error = null;
+    other = null;
     void (async () => {
       try {
         const response = await fetch(`/api/energy?from=${span.from}&to=${span.to}`);
@@ -28,6 +33,13 @@
         if (stale) return;
         data = body;
         changes = events;
+        // The same API on the period compared with, the same bars.
+        if (cmp && body) {
+          const c = cutToData(cmp, span, body.until);
+          const r = await fetch(`/api/energy?from=${c.from}&to=${c.to}&bucket=${body.bucket}`);
+          const before = r.ok ? ((await r.json()) as EnergyAnswer) : null;
+          if (!stale) other = { data: before, span: c };
+        }
       } catch (err) {
         if (!stale) error = (err as Error).message;
       }
@@ -57,6 +69,32 @@
   const cost = $derived(data?.cost ?? null);
   const expected = $derived(Math.max(1, Math.floor((Math.min($periodSpan.to, nowSec()) - $periodSpan.from) / 900)));
 
+  /** The other period when it has data; null: none (never compared as zeros). */
+  const o = $derived(other?.data && other.data.totals.complete > 0 ? other.data : null);
+  const kwhText = (v: number) => withUnit(v, 'kWh');
+  const euroText = (v: number) => euro(v, 2);
+  /** A figure against the other period; undefined while there is no comparison (or it loads). */
+  function vs(now: number | null, before: (d: EnergyAnswer) => number | null, better: Better, format: (v: number) => string, minBase?: number): Comparison | undefined {
+    if (!$compareSpanStore || !other) return undefined;
+    return comparison(now, o ? before(o) : null, better, format, minBase);
+  }
+  const selfSufficiency = (d: EnergyAnswer) => (d.totals.houseKwh > 0 ? (d.totals.houseKwh - d.totals.importKwh) / d.totals.houseKwh : null);
+  const otherPartKwh = $derived(o ? parts.map((p) => o.bars.reduce((sum, b) => sum + p.value(b.kwh), 0)) : null);
+  const otherBars = $derived(
+    o && other && data
+      ? alignBars(
+          bars,
+          $periodSpan.from,
+          o.bars
+            .filter((b) => b.quarters > 0)
+            .map((b) => ({ ts: b.ts, value: parts.reduce((sum, p) => sum + (showEur ? (b.eur ? p.value(b.eur) : 0) : p.value(b.kwh)), 0) })),
+          other.span.from,
+          data.bucket,
+        )
+      : undefined,
+  );
+  const otherCoverage = $derived(other?.data ? other.data.totals.complete / Math.max(1, Math.floor((other.span.to - other.span.from) / 900)) : null);
+
   function open(ts: number): void {
     if (data) setPeriod(barSpan(ts, data.bucket));
   }
@@ -71,13 +109,34 @@
     <h2 id="energy-title">Casa e fotovoltaico</h2>
     {#if t.complete > 0}
       <div class="cards totals">
-        <Card label="Consumo casa" value={withUnit(t.houseKwh, 'kWh')} sub="media {withUnit(t.houseKwh / (t.complete / 4), 'kW', 2)}" />
+        <Card
+          label="Consumo casa"
+          value={withUnit(t.houseKwh, 'kWh')}
+          sub="media {withUnit(t.houseKwh / (t.complete / 4), 'kW', 2)}"
+          compare={vs(t.houseKwh, (d) => d.totals.houseKwh, 'lower', kwhText)}
+        />
         {#if cost && cost.last}
-          <Card label="Spesa del periodo" value={euro(cost.totalEur, 2)} sub="IVA inclusa · {euro(cost.variableEur, 2)} di energia" href="#spesa" />
+          <Card
+            label="Spesa del periodo"
+            value={euro(cost.totalEur, 2)}
+            sub="IVA inclusa · {euro(cost.variableEur, 2)} di energia"
+            href="#spesa"
+            compare={vs(cost.totalEur, (d) => d.cost?.totalEur ?? null, 'lower', euroText, 0.01)}
+          />
         {/if}
-        <Card label="Produzione fotovoltaico" value={withUnit(t.pvKwh, 'kWh')} sub={t.pvKwh > 0 ? `usata in casa ${pct(t.pvKwh - t.exportKwh, t.pvKwh)}` : undefined} />
-        <Card label="Autosufficienza" value={pct(t.houseKwh - t.importKwh, t.houseKwh)} sub="consumo coperto da fotovoltaico e batterie" />
-        <Card label="Dalla rete" value={withUnit(t.importKwh, 'kWh')} sub="verso la rete {withUnit(t.exportKwh, 'kWh')}" />
+        <Card
+          label="Produzione fotovoltaico"
+          value={withUnit(t.pvKwh, 'kWh')}
+          sub={t.pvKwh > 0 ? `usata in casa ${pct(t.pvKwh - t.exportKwh, t.pvKwh)}` : undefined}
+          compare={vs(t.pvKwh, (d) => d.totals.pvKwh, 'none', kwhText, 0.1)}
+        />
+        <Card
+          label="Autosufficienza"
+          value={pct(t.houseKwh - t.importKwh, t.houseKwh)}
+          sub="consumo coperto da fotovoltaico e batterie"
+          compare={$compareSpanStore && other ? comparisonPoints(data ? selfSufficiency(data) : null, o ? selfSufficiency(o) : null, 'higher') : undefined}
+        />
+        <Card label="Dalla rete" value={withUnit(t.importKwh, 'kWh')} sub="verso la rete {withUnit(t.exportKwh, 'kWh')}" compare={vs(t.importKwh, (d) => d.totals.importKwh, 'lower', kwhText)} />
         <Card label="Batterie" value={t.lastSoe === null ? '—' : `${fmt(t.lastSoe * 100, 0)}%`} sub="caricate {fmt(t.chargeKwh)} · scaricate {fmt(t.dischargeKwh)} kWh" />
       </div>
     {/if}
@@ -104,7 +163,16 @@
         </div>
       {/if}
     </div>
-    <StackedBars {bars} {parts} bucket={data.bucket} unit={showEur ? '€' : 'kWh'} digits={showEur ? 2 : 1} lineLabel={showEur ? undefined : 'Produzione FV'} onopen={open} />
+    <StackedBars
+      {bars}
+      {parts}
+      bucket={data.bucket}
+      unit={showEur ? '€' : 'kWh'}
+      digits={showEur ? 2 : 1}
+      lineLabel={showEur ? undefined : 'Produzione FV'}
+      compare={otherBars}
+      onopen={open}
+    />
     <p class="hint">
       Tocca una barra per vederne il dettaglio e aprirla: il suo intervallo diventa il periodo di tutte le sezioni. {showEur
         ? 'In euro: la spesa per l’energia presa dalla rete, divisa quarto d’ora per quarto d’ora in proporzione ai consumi; le quote fisse non sono comprese.'
@@ -115,7 +183,11 @@
     <div class="table-wrap">
       <table class="parts">
         <thead>
-          <tr><th>Parte</th><th>kWh</th><th><abbr title="della casa">%</abbr></th>{#if t.eur}<th><abbr title="spesa per l'energia">€</abbr></th>{/if}</tr>
+          <tr>
+            <th>Parte</th><th>kWh</th><th><abbr title="della casa">%</abbr></th>{#if t.eur}<th><abbr title="spesa per l'energia">€</abbr></th>{/if}{#if $compareSpanStore && other}<th
+                ><abbr title="kWh rispetto al periodo di confronto">Δ</abbr></th
+              >{/if}
+          </tr>
         </thead>
         <tbody>
           {#each parts as part, i (part.id)}
@@ -127,6 +199,7 @@
               <td>{fmt(partKwh[i] ?? 0)}</td>
               <td>{pct(partKwh[i] ?? 0, t.houseKwh)}</td>
               {#if t.eur}<td>{euro(part.value(t.eur), 2)}</td>{/if}
+              {#if $compareSpanStore && other}<td>{change(partKwh[i] ?? 0, otherPartKwh?.[i] ?? null, 0.1) ?? '—'}</td>{/if}
             </tr>
           {/each}
         </tbody>
@@ -147,6 +220,16 @@
     <p class="hint">
       {#if !data.status.authorized}
         Collegamento a SolarEdge non autorizzato: <a href="/solaredge/authorize">autorizza l'accesso a SolarEdge</a>.
+      {/if}
+      {#if $compareSpanStore && other}
+        {#if o === null}
+          Nessun dato del fotovoltaico nel periodo di confronto.
+        {:else if otherCoverage !== null && otherCoverage < 0.9}
+          Il periodo di confronto ha il bilancio completo per il {fmt(otherCoverage * 100, 0)}% del tempo: il confronto è parziale.
+        {/if}
+        {#if data.until !== null && data.until < $periodSpan.to - 900}
+          Il periodo di confronto è tagliato alla stessa durata dei dati arrivati da SolarEdge.
+        {/if}
       {/if}
       {#if t.complete < expected * 0.9}
         {t.complete === 0 ? 'Nessun dato del fotovoltaico nel periodo.' : `Bilancio completo per il ${fmt(Math.min(1, t.complete / expected) * 100, 0)}% del periodo: i totali sono parziali.`}
