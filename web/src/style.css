@@ -406,11 +406,6 @@ th {
   font-weight: 600;
 }
 
-tr.reference td {
-  color: var(--muted);
-  font-style: italic;
-}
-
 .note-form {
   display: flex;
   gap: 8px;
