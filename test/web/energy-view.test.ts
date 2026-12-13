@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { barSpan, crumbs, energyView, finer, niceMax, partsOf } from '../../web/src/energy-view.ts';
+import { asPower, averageKw, axisLabel, barSpan, crumbs, energyView, finer, niceMax, niceTicks, partsOf } from '../../web/src/energy-view.ts';
 
 // Local times, whatever the time zone of the machine running the tests.
 const local = (y: number, m: number, d: number, h = 0) => Math.floor(new Date(y, m - 1, d, h).getTime() / 1000);
@@ -51,5 +51,28 @@ describe('dashboard: Energia e spesa', () => {
     assert.equal(niceMax(3.2), 5);
     assert.equal(niceMax(12), 20);
     assert.equal(niceMax(100), 100);
+    // Round ticks for each top niceMax gives.
+    assert.deepEqual(niceTicks(5), { ticks: [0, 1, 2, 3, 4, 5], digits: 0 });
+    assert.deepEqual(niceTicks(2), { ticks: [0, 0.5, 1, 1.5, 2], digits: 1 });
+    assert.deepEqual(niceTicks(20), { ticks: [0, 5, 10, 15, 20], digits: 0 });
+    assert.deepEqual(niceTicks(100), { ticks: [0, 20, 40, 60, 80, 100], digits: 0 });
+    assert.equal(niceTicks(1).ticks.length, 6);
+    assert.equal(niceTicks(0.2).digits, 2);
+  });
+});
+
+describe('energy bars: power or energy', () => {
+  it('draws quarters and hours as average kW, days and months as kWh', () => {
+    assert.equal(asPower('quarter'), true);
+    assert.equal(asPower('hour'), true);
+    assert.equal(asPower('day'), false);
+    assert.equal(averageKw(0.9, 1), 3.6, 'a quarter at 3.6 kW');
+    assert.equal(averageKw(3, 4), 3, 'a full hour');
+    assert.equal(averageKw(1, 2), 2, 'half an hour of data');
+    assert.equal(averageKw(1, 0), 0);
+    assert.equal(axisLabel('quarter', false), "kWh all'ora (kW), media di ogni quarto d'ora");
+    assert.equal(axisLabel('hour', false), "kWh all'ora (kW)");
+    assert.equal(axisLabel('day', false), 'kWh per giorno');
+    assert.equal(axisLabel('hour', true), '€ per ora');
   });
 });

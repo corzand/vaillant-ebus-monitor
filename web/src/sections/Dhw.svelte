@@ -215,6 +215,7 @@
         unit="kWh"
         digits={2}
         label="Energia dello scaldacqua, pompa di calore e resistenza"
+        axisLabel="kWh per giorno"
         compare={otherDayBars}
         onopen={(ts) => setPeriod(barSpan(ts, 'day'))}
       />

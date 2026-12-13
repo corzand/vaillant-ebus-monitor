@@ -4,7 +4,7 @@
   import TimeChart from '../../components/TimeChart.svelte';
   import { alignBars, change, comparison, comparisonPoints, cutToData, type Better, type Comparison, type Span } from '../../compare';
   import { BANDS, billSections, euro, monthName } from '../../cost';
-  import { barSpan, crumbs, partsOf } from '../../energy-view';
+  import { asPower, averageKw, axisLabel, barSpan, crumbs, partsOf } from '../../energy-view';
   import { seasonStart } from '../../period';
   import { api, dateTime, fmt, nowSec, withUnit } from '../../lib/dom';
   import { compareSpanStore, periodSpan, setPeriod } from '../../lib/state';
@@ -51,13 +51,17 @@
 
   const parts = $derived(data ? partsOf(data.cars, data.waterHeater) : []);
   const showEur = $derived(unit === 'eur' && Boolean(data?.cost));
+  /** Quarters and hours in average kW, days and months in kWh (energy-view.ts). */
+  const power = $derived(Boolean(data && asPower(data.bucket)) && !showEur);
+  const barValue = (b: EnergyAnswer['bars'][number], p: (typeof parts)[number]) =>
+    showEur ? (b.eur ? p.value(b.eur) : 0) : power ? averageKw(p.value(b.kwh), b.quarters) : p.value(b.kwh);
   const bars = $derived(
     (data?.bars ?? [])
       .filter((b) => b.quarters > 0)
       .map((b) => ({
         ts: b.ts,
-        values: parts.map((p) => (showEur ? (b.eur ? p.value(b.eur) : 0) : p.value(b.kwh))),
-        line: showEur || b.pvQuarters === 0 ? null : b.pvKwh,
+        values: parts.map((p) => barValue(b, p)),
+        line: showEur || b.pvQuarters === 0 ? null : power ? averageKw(b.pvKwh, b.pvQuarters) : b.pvKwh,
       })),
   );
   /** kWh of each part over the span, from the bars (the same quarters as the chart). */
@@ -87,7 +91,7 @@
           $periodSpan.from,
           o.bars
             .filter((b) => b.quarters > 0)
-            .map((b) => ({ ts: b.ts, value: parts.reduce((sum, p) => sum + (showEur ? (b.eur ? p.value(b.eur) : 0) : p.value(b.kwh)), 0) })),
+            .map((b) => ({ ts: b.ts, value: parts.reduce((sum, p) => sum + barValue(b, p), 0) })),
           other.span.from,
           data.bucket,
         )
@@ -167,8 +171,9 @@
       {bars}
       {parts}
       bucket={data.bucket}
-      unit={showEur ? '€' : 'kWh'}
+      unit={showEur ? '€' : power ? 'kW' : 'kWh'}
       digits={showEur ? 2 : 1}
+      axisLabel={axisLabel(data.bucket, showEur)}
       lineLabel={showEur ? undefined : 'Produzione FV'}
       compare={otherBars}
       onopen={open}
@@ -176,7 +181,9 @@
     <p class="hint">
       Tocca una barra per vederne il dettaglio e aprirla: il suo intervallo diventa il periodo di tutte le sezioni. {showEur
         ? 'In euro: la spesa per l’energia presa dalla rete, divisa quarto d’ora per quarto d’ora in proporzione ai consumi; le quote fisse non sono comprese.'
-        : 'La linea è la produzione del fotovoltaico.'}
+        : power
+          ? 'Sotto il giorno la scala è sempre in kWh all’ora (kW medi), anche quando ogni barra è un quarto d’ora: una ricarica a 3,6 kW fa una barra alta 3,6, anche se in un quarto d’ora consuma 0,9 kWh. La linea è la produzione del fotovoltaico.'
+          : 'La linea è la produzione del fotovoltaico.'}
     </p>
 
     <h3>Chi consuma</h3>

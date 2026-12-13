@@ -137,6 +137,7 @@
       lineUnit="GG"
       lineColor="--outdoor"
       label="Energia elettrica della pompa di calore e gradi-giorno"
+      axisLabel="kWh per giorno"
       compare={otherDayBars}
       onopen={(ts) => setPeriod(barSpan(ts, 'day'))}
     />
