@@ -38,6 +38,8 @@ export interface WebDeps {
   access?: { verify(token: string): Promise<string | null> };
   /** SolarEdge photovoltaic data; unset = not configured. */
   solar?: SolarSync;
+  /** Names of the cars whose charging is recognised (EV_CARS), in their order; unset = none. */
+  cars?: readonly string[];
   /** Plugs of the water heater and of its recirculation pump; each unset = not configured. */
   plugs?: { dhw?: PlugReader; recirc?: PlugReader };
 }
@@ -114,7 +116,7 @@ export function createWebServer(deps: WebDeps): Server {
     'GET /api/solar': (_req, url) => {
       const solar = requireSolar(deps);
       const { from, to } = span(url, 24 * 3600);
-      return { status: solar.status(nowSec()), rows: solarRows(deps.db, from, to) };
+      return { status: solar.status(nowSec()), cars: deps.cars ?? [], rows: solarRows(deps.db, from, to) };
     },
     // Water heater (aroSTOR) from its plug: totals of the period and power, per minute up to two days, per quarter beyond.
     'GET /api/dhw': (_req, url) => {

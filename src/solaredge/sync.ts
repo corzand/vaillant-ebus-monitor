@@ -241,25 +241,32 @@ export function storeQuarters(db: Db, quarters: readonly SolarQuarter[]): void {
 export interface SolarRow extends SolarQuarter {
   /** House consumption: production + import + discharge − export − charge. null when a term is missing. */
   loadWh: number | null;
+  /** Car charging recognised in the quarter (src/solaredge/charging.ts); null = none. */
+  ev: { car: string; certainty: string; session: UnixSeconds; wh: number } | null;
 }
 
 export function solarRows(db: Db, from: UnixSeconds, to: UnixSeconds): SolarRow[] {
   const rows = db
-    .prepare('SELECT ts, pv_wh, import_wh, export_wh, charge_wh, discharge_wh, battery_wh, battery_soe FROM solar WHERE ts >= ? AND ts < ? ORDER BY ts')
-    .all(from, to) as Record<string, number | null>[];
+    .prepare(
+      `SELECT s.ts, pv_wh, import_wh, export_wh, charge_wh, discharge_wh, battery_wh, battery_soe, e.car, e.certainty, e.session, e.wh
+       FROM solar s LEFT JOIN ev_charging e ON e.ts = s.ts WHERE s.ts >= ? AND s.ts < ? ORDER BY s.ts`,
+    )
+    .all(from, to) as Record<string, number | string | null>[];
   return rows.map((r) => {
+    const n = (key: string) => (r[key] as number | null) ?? null;
     const q: SolarQuarter = {
       ts: r['ts'] as number,
-      pvWh: r['pv_wh'] ?? null,
-      importWh: r['import_wh'] ?? null,
-      exportWh: r['export_wh'] ?? null,
-      chargeWh: r['charge_wh'] ?? null,
-      dischargeWh: r['discharge_wh'] ?? null,
-      batteryWh: r['battery_wh'] ?? null,
-      batterySoe: r['battery_soe'] ?? null,
+      pvWh: n('pv_wh'),
+      importWh: n('import_wh'),
+      exportWh: n('export_wh'),
+      chargeWh: n('charge_wh'),
+      dischargeWh: n('discharge_wh'),
+      batteryWh: n('battery_wh'),
+      batterySoe: n('battery_soe'),
     };
     const terms = [q.pvWh, q.importWh, q.dischargeWh, q.exportWh, q.chargeWh];
     const loadWh = terms.some((t) => t === null) ? null : q.pvWh! + q.importWh! + q.dischargeWh! - q.exportWh! - q.chargeWh!;
-    return { ...q, loadWh };
+    const ev = r['car'] === null || r['car'] === undefined ? null : { car: r['car'] as string, certainty: r['certainty'] as string, session: r['session'] as number, wh: r['wh'] as number };
+    return { ...q, loadWh, ev };
   });
 }

@@ -16,6 +16,8 @@ export interface SolarRow {
   batteryWh: number | null;
   batterySoe: number | null;
   loadWh: number | null;
+  /** Car charging recognised in the quarter; null = none. */
+  ev: { car: string; certainty: string; session: number; wh: number } | null;
 }
 
 /** The heat-pump electric power as `/api/series` gives it: minute readings, or hourly averages over two days. */
@@ -79,17 +81,19 @@ function bucketStart(ts: number, bucketSec: number): number {
 
 export interface HouseStack {
   ts: number[];
-  /** Average kW over each bucket; the three parts add up to the house consumption. */
+  /** Average kW over each bucket; the parts add up to the house consumption. */
   heating: number[];
   hotWater: number[];
+  /** Each car's charging, by car name. */
+  cars: Record<string, number[]>;
   rest: number[];
   pv: (number | null)[];
 }
 
 /**
- * The house consumption split into heating heat pump, hot-water heat pump and the rest (electric
- * cars, household), as average kW per bucket, over the quarters with a complete balance. A missing
- * heat-pump value counts as 0, so its consumption falls into the rest; the rest never goes below 0
+ * The house consumption split into heating heat pump, hot-water heat pump, each car's charging and
+ * the rest (household), as average kW per bucket, over the quarters with a complete balance. A
+ * missing value counts as 0, so its consumption falls into the rest; the rest never goes below 0
  * (the meters are read at slightly different times).
  */
 export function houseStack(
@@ -99,17 +103,21 @@ export function houseStack(
   hotWaterKw: readonly (number | null)[],
   pvKw: readonly (number | null)[],
   bucketSec: number,
+  carKw: readonly ({ car: string; kw: number } | null)[] = [],
+  carNames: readonly string[] = [],
 ): HouseStack {
-  const buckets = new Map<number, { n: number; house: number; heating: number; hotWater: number; pv: number; pvN: number }>();
+  const buckets = new Map<number, { n: number; house: number; heating: number; hotWater: number; cars: Map<string, number>; pv: number; pvN: number }>();
   quarters.forEach((q, i) => {
     const house = houseKw[i];
     if (house === null || house === undefined) return;
     const key = bucketStart(q, bucketSec);
-    const b = buckets.get(key) ?? { n: 0, house: 0, heating: 0, hotWater: 0, pv: 0, pvN: 0 };
+    const b = buckets.get(key) ?? { n: 0, house: 0, heating: 0, hotWater: 0, cars: new Map<string, number>(), pv: 0, pvN: 0 };
     b.n++;
     b.house += house;
     b.heating += heatingKw[i] ?? 0;
     b.hotWater += hotWaterKw[i] ?? 0;
+    const ev = carKw[i];
+    if (ev) b.cars.set(ev.car, (b.cars.get(ev.car) ?? 0) + ev.kw);
     const pv = pvKw[i];
     if (pv !== null && pv !== undefined) {
       b.pv += pv;
@@ -118,14 +126,20 @@ export function houseStack(
     buckets.set(key, b);
   });
   const ts = [...buckets.keys()].sort((a, b) => a - b);
-  const out: HouseStack = { ts, heating: [], hotWater: [], rest: [], pv: [] };
+  const out: HouseStack = { ts, heating: [], hotWater: [], cars: Object.fromEntries(carNames.map((name) => [name, []])), rest: [], pv: [] };
   for (const key of ts) {
     const b = buckets.get(key)!;
     const heating = b.heating / b.n;
     const hotWater = b.hotWater / b.n;
     out.heating.push(heating);
     out.hotWater.push(hotWater);
-    out.rest.push(Math.max(0, b.house / b.n - heating - hotWater));
+    let charging = 0;
+    for (const name of carNames) {
+      const kw = (b.cars.get(name) ?? 0) / b.n;
+      out.cars[name]!.push(kw);
+      charging += kw;
+    }
+    out.rest.push(Math.max(0, b.house / b.n - heating - hotWater - charging));
     out.pv.push(b.pvN > 0 ? b.pv / b.pvN : null);
   }
   return out;
@@ -147,6 +161,8 @@ export interface SolarTotals {
   heatPump: { kwh: number; houseKwh: number } | null;
   /** The same for the water heater (aroSTOR), from its plug, with the quarters measured; null without readings. */
   waterHeater: { kwh: number; houseKwh: number; quarters: number } | null;
+  /** Each car's charging: energy, sessions that start in the span, energy whose car is uncertain. */
+  cars: Record<string, { kwh: number; sessions: number; uncertainKwh: number }>;
   /** Last known battery state, 0–1. */
   lastSoe: number | null;
 }
@@ -162,8 +178,10 @@ export function solarTotals(rows: readonly SolarRow[], heatPumpKw: readonly (num
     dischargeKwh: 0,
     heatPump: null,
     waterHeater: null,
+    cars: {},
     lastSoe: null,
   };
+  const sessions = new Map<string, Set<number>>();
   let hpKwh = 0;
   let hpHouse = 0;
   let hpQuarters = 0;
@@ -172,6 +190,14 @@ export function solarTotals(rows: readonly SolarRow[], heatPumpKw: readonly (num
   let whQuarters = 0;
   rows.forEach((r, i) => {
     if (r.batterySoe !== null) t.lastSoe = r.batterySoe;
+    if (r.ev) {
+      const car = (t.cars[r.ev.car] ??= { kwh: 0, sessions: 0, uncertainKwh: 0 });
+      car.kwh += r.ev.wh / 1000;
+      if (r.ev.certainty === 'uncertain') car.uncertainKwh += r.ev.wh / 1000;
+      const seen = sessions.get(r.ev.car) ?? new Set<number>();
+      if (r.ev.session >= rows[0]!.ts) seen.add(r.ev.session);
+      sessions.set(r.ev.car, seen);
+    }
     // The server gives loadWh only when all its terms are there.
     if (r.loadWh === null) return;
     t.complete++;
@@ -195,5 +221,6 @@ export function solarTotals(rows: readonly SolarRow[], heatPumpKw: readonly (num
   });
   if (hpQuarters > 0) t.heatPump = { kwh: hpKwh, houseKwh: hpHouse };
   if (whQuarters > 0) t.waterHeater = { kwh: whKwh, houseKwh: whHouse, quarters: whQuarters };
+  for (const [car, set] of sessions) t.cars[car]!.sessions = set.size;
   return t;
 }

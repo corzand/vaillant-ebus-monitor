@@ -17,6 +17,7 @@ import { consoleLogger as log } from './log.ts';
 import { Heartbeat } from './monitor/heartbeat.ts';
 import { createNotifier } from './notify/notifier.ts';
 import { TokenFile } from './solaredge/client.ts';
+import { ChargingTagger } from './solaredge/charging.ts';
 import { SolarSync } from './solaredge/sync.ts';
 import { DHW_DEVICE, PlugReader, RECIRC_DEVICE } from './tuya/reader.ts';
 import { openDb } from './store/db.ts';
@@ -46,6 +47,7 @@ const heartbeat = new Heartbeat(
 const solar = config.solarEdge
   ? new SolarSync({ db, tokens: new TokenFile(config.solarEdge.tokenFile), notifier, log, config: config.solarEdge })
   : undefined;
+const charging = solar && config.charging ? new ChargingTagger(db, config.charging) : undefined;
 const plugs = {
   ...(config.plugs.dhw ? { dhw: new PlugReader(db, DHW_DEVICE, config.plugs.dhw, log) } : {}),
   ...(config.plugs.recirc ? { recirc: new PlugReader(db, RECIRC_DEVICE, config.plugs.recirc, log) } : {}),
@@ -61,6 +63,7 @@ const jobs = new Jobs({
   log,
   processKeys: metricsOf(catalog, 'process').map(([k]) => k),
   ...(solar ? { solar } : {}),
+  ...(charging ? { charging } : {}),
   plugs: Object.values(plugs),
   ...(config.clockSync.enabled
     ? {
@@ -109,6 +112,7 @@ const server = createWebServer({
   ...(config.remoteAuth ? { remoteAuth: config.remoteAuth } : {}),
   ...(config.access ? { access: new AccessVerifier(config.access.teamDomain, config.access.aud) } : {}),
   ...(solar ? { solar } : {}),
+  ...(config.charging ? { cars: config.charging.cars.map((c) => c.name) } : {}),
   plugs,
 });
 
@@ -126,6 +130,7 @@ server.listen(config.httpPort, () =>
     restartTest: config.restartTest.enabled,
     modulationTest: config.modulationTest.enabled,
     solarEdge: Boolean(solar),
+    cars: charging ? config.charging!.cars.map((c) => c.name).join('+') : 'none',
     plugs: Object.keys(plugs).join('+') || 'none',
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),

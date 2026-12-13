@@ -11,6 +11,7 @@ import { localDate, localToUtc } from '../analytics/time.ts';
 import type { UnixSeconds } from '../analytics/types.ts';
 import type { Db } from '../store/db.ts';
 import { fetchQuarters, MAX_QUARTER_WINDOW_SEC, type Tokens } from './client.ts';
+import { requestFullRecognition } from './charging.ts';
 import { recordSolarCall, solarCallsThisMonth, storeQuarters } from './sync.ts';
 
 const CALLS_PER_WINDOW = 3;
@@ -161,6 +162,8 @@ if (import.meta.main) {
     now,
     log: (line) => console.log(line),
   });
+  // Older quarters may hold charges: the app recognises the whole history again at its next update.
+  if (result.quarters > 0) requestFullRecognition(db);
   db.close();
   console.log(`Fatto: ${result.days} giorni, ${result.quarters} quarti d'ora.${result.stopped ? ` Interrotto: ${result.stopped}` : ''}`);
   process.exit(result.stopped ? 2 : 0);

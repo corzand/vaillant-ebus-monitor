@@ -9,6 +9,7 @@ import type { RestartTest } from '../control/restart-test.ts';
 import type { Logger } from '../log.ts';
 import { downtimeBeforeStart, formatTime, type Heartbeat } from '../monitor/heartbeat.ts';
 import type { Notifier } from '../notify/notifier.ts';
+import type { ChargingTagger } from '../solaredge/charging.ts';
 import type { SolarSync } from '../solaredge/sync.ts';
 import { runPlugRetention, type PlugReader } from '../tuya/reader.ts';
 import { buildDailyReport } from '../report/build.ts';
@@ -45,6 +46,8 @@ export interface JobDeps {
   modulationTest?: ModulationTest;
   /** Present only when the SolarEdge settings are there. */
   solar?: SolarSync;
+  /** Car charging recognised in the house consumption: present only with SolarEdge and EV_CARS. */
+  charging?: ChargingTagger;
   /** The plugs with settings (water heater, recirculation pump). */
   plugs?: readonly PlugReader[];
 }
@@ -210,8 +213,20 @@ export class Jobs {
       const result = await this.d.solar.tick(now);
       if (result.action === 'failed') this.d.log('warn', 'solaredge update failed', { error: result.error });
       else if (result.action !== 'waiting') this.d.log(result.action === 'updated' ? 'debug' : 'info', 'solaredge update', result);
+      if (result.action === 'updated') this.charging();
     } catch (err) {
       this.d.log('error', 'solaredge update failed', { error: (err as Error).message });
+    }
+  }
+
+  /** Car charging recognised again on the new quarters (the whole history when the rules changed). */
+  charging(): void {
+    if (!this.d.charging) return;
+    try {
+      const result = this.d.charging.update();
+      if (result) this.d.log(result.full ? 'info' : 'debug', 'car charging recognised', { ...result });
+    } catch (err) {
+      this.d.log('error', 'car charging recognition failed', { error: (err as Error).message });
     }
   }
 
@@ -233,6 +248,8 @@ export class Jobs {
       );
     }
     this.run('hourly aggregation', () => this.hourly());
+    // At the first start with new rules or settings, the whole history (a year takes well under a second).
+    this.charging();
     await this.weather();
     await this.controllerClock();
     // A test left open by a restart (a deploy during the test) is closed here, when due.

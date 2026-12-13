@@ -15,6 +15,7 @@ const row = (ts: number, r: Partial<SolarRow>): SolarRow => ({
   batteryWh: null,
   batterySoe: null,
   loadWh: 0,
+  ev: null,
   ...r,
 });
 
@@ -98,6 +99,38 @@ describe('dashboard: house and photovoltaic', () => {
     assert.deepEqual(st.ts, [hour, hour + 3600]);
     assert.deepEqual(st.heating, [1, 0]);
     assert.deepEqual(st.rest, [1, 5]);
+  });
+
+  it('puts each car between the heat pumps and the rest', () => {
+    const hour = Math.floor(Q / 3600) * 3600;
+    const q = [hour, hour + 900, hour + 1800, hour + 2700];
+    const ev = [{ car: 'A', kw: 2.4 }, { car: 'A', kw: 2.4 }, { car: 'B', kw: 3 }, null];
+    const st = houseStack(q, [3, 3, 4, 1], [0.2, 0.2, 0.2, 0.2], [], [0, 0, 0, 0], 900, ev, ['A', 'B']);
+    assert.deepEqual(st.cars['A'], [2.4, 2.4, 0, 0]);
+    assert.deepEqual(st.cars['B'], [0, 0, 3, 0]);
+    close(st.rest[0], 0.4);
+    close(st.rest[2], 0.8);
+    close(st.rest[3], 0.8);
+    const hourly = houseStack(q, [3, 3, 4, 1], [0.2, 0.2, 0.2, 0.2], [], [0, 0, 0, 0], 3600, ev, ['A', 'B']);
+    close(hourly.cars['A']![0], 1.2);
+    close(hourly.cars['B']![0], 0.75);
+    assert.deepEqual(houseStack(q, [1, 1, 1, 1], [], [], [0, 0, 0, 0], 900).cars, {}, 'no cars configured');
+  });
+
+  it('totals each car: energy, sessions started in the span, energy with an uncertain car', () => {
+    const ev = (car: string, session: number, certainty: string) => ({ car, certainty, session, wh: 600 });
+    const rows = [
+      row(Q, { loadWh: 700, ev: ev('A', Q - 900, 'likely') }), // started before the span: not counted as a session here
+      row(Q + 900, { loadWh: 700, ev: ev('A', Q + 900, 'uncertain') }),
+      row(Q + 1800, { loadWh: 700, ev: ev('A', Q + 900, 'uncertain') }),
+      row(Q + 2700, { loadWh: 900, ev: ev('B', Q + 2700, 'sure') }),
+      row(Q + 3600, { loadWh: 100 }),
+    ];
+    const t = solarTotals(rows, [null, null, null, null, null]);
+    close(t.cars['A']!.kwh, 1.8);
+    assert.equal(t.cars['A']!.sessions, 1);
+    close(t.cars['A']!.uncertainKwh, 1.2);
+    assert.deepEqual(t.cars['B'], { kwh: 0.6, sessions: 1, uncertainKwh: 0 });
   });
 
   it('widens the bars with the span', () => {

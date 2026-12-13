@@ -37,6 +37,11 @@ CREATE TABLE IF NOT EXISTS solar (
   pv_wh REAL, import_wh REAL, export_wh REAL, charge_wh REAL, discharge_wh REAL,
   battery_wh REAL, battery_soe REAL
 );
+-- Electric-car charging recognised in the house consumption (src/solaredge/charging.ts), one row per quarter:
+-- the session's start, the most likely car and how sure that is, the car's energy in the quarter (Wh).
+CREATE TABLE IF NOT EXISTS ev_charging (
+  ts INTEGER PRIMARY KEY, session INTEGER NOT NULL, car TEXT NOT NULL, certainty TEXT NOT NULL, wh REAL NOT NULL
+);
 -- Power-monitoring plugs (src/tuya/), one row per minute and plug: the water heater is device 'dhw'.
 CREATE TABLE IF NOT EXISTS plug (
   device TEXT NOT NULL, ts INTEGER NOT NULL,
