@@ -76,3 +76,65 @@ export interface DailyReport {
   counterDay?: { date: string; kwh: number | null; powerCut?: boolean; meanOutdoor: number | null; degreeDays: number | null; kwhPerDegreeDay: number | null; compressorKwh: number | null } | null;
   cycles: { count: number; avgSec: number | null; minSec: number | null };
 }
+
+/** Energy (kWh) or cost (euro) of each part of the house (src/analytics/house.ts). */
+export interface HouseParts {
+  heating: number;
+  hotWater: number;
+  cars: Record<string, number>;
+  rest: number;
+}
+
+/** `GET /api/energy` (src/web/energy.ts): the house in bars and its totals, summed by the server. */
+export interface EnergyAnswer {
+  status: {
+    authorized: boolean;
+    lastUpdate: number | null;
+    lastError: string | null;
+    callsThisMonth: number;
+    monthlyCalls: number;
+    /** The grid meter's correction (SOLAREDGE_GRID_*): import and export are already corrected. */
+    gridCorrection: { scale: number; offsetWh: number; until?: number } | null;
+  };
+  /** Cars whose charging is recognised, in their order (EV_CARS); empty = none. */
+  cars: string[];
+  bucket: 'quarter' | 'hour' | 'day' | 'month';
+  /** The water heater's plug is read. */
+  waterHeater: boolean;
+  bars: {
+    ts: number;
+    quarters: number;
+    pvQuarters: number;
+    houseKwh: number;
+    pvKwh: number;
+    importKwh: number;
+    exportKwh: number;
+    chargeKwh: number;
+    dischargeKwh: number;
+    soe: number | null;
+    kwh: HouseParts;
+    eur: HouseParts | null;
+  }[];
+  totals: {
+    complete: number;
+    houseKwh: number;
+    pvKwh: number;
+    importKwh: number;
+    exportKwh: number;
+    chargeKwh: number;
+    dischargeKwh: number;
+    heatPump: { kwh: number; houseKwh: number } | null;
+    waterHeater: { kwh: number; houseKwh: number; quarters: number } | null;
+    cars: Record<string, { kwh: number; sessions: number; uncertainKwh: number }>;
+    lastSoe: number | null;
+    eur: HouseParts | null;
+  };
+  /** The period's electricity bill when the server has a tariff (TARIFF_*); null = none. */
+  cost: import('../cost').PeriodCost | null;
+}
+
+/** `GET /api/charging`: the charging sessions of the span, most recent first. */
+export interface ChargingAnswer {
+  cars: string[];
+  sessions: { car: string; certainty: string; start: number; end: number; kwh: number; eur: number | null }[];
+}
