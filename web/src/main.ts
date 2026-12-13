@@ -676,7 +676,7 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
     );
   }
   if (cars.length > 0) {
-    parts.push('Le ricariche sono riconosciute dal profilo dei consumi, tolte le pompe di calore misurate; l\'auto è incerta quando la potenza sta tra quelle delle due. ');
+    parts.push('Le ricariche sono riconosciute dal profilo dei consumi, tolte le pompe di calore misurate. L\'auto si deduce soprattutto dall\'energia della ricarica: una batteria più piccola si riempie più spesso; è incerta vicino al suo limite. ');
   }
   if (st.lastUpdate !== null) {
     parts.push(`I dati arrivano da SolarEdge ogni 2 ore circa (ultimo aggiornamento ${dateTime.format(new Date(st.lastUpdate * 1000))}).`);

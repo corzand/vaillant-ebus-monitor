@@ -7,6 +7,12 @@ const CARS = [
   { name: 'B', kw: 3.0, maxKwh: 11 },
 ];
 const config: ChargingConfig = { cars: CARS };
+/** Two cars with no battery limit known: only their power tells them apart. */
+const POWER_CARS = [
+  { name: 'A', kw: 2.4 },
+  { name: 'B', kw: 3.0 },
+];
+const byPower: ChargingConfig = { cars: POWER_CARS };
 /** Local midnight of a winter day (CET) and of a summer day (CEST). */
 const WINTER = Date.parse('2026-01-14T00:00:00+01:00') / 1000;
 const SUMMER = Date.parse('2026-10-14T00:00:00+02:00') / 1000;
@@ -35,19 +41,26 @@ describe('car charging recognition', () => {
     assert.equal(s!.end, WINTER + 86400 + 5 * 3600);
   });
 
-  it('tells the cars apart by their power when the energy fits both', () => {
-    const [b] = detectCharging(house(WINTER, 24, [[19, 21, 3.0]]), config);
-    assert.equal(b!.car, 'B');
-    assert.equal(b!.certainty, 'likely');
-    const [a] = detectCharging(house(WINTER, 24, [[19, 21, 2.4]]), config);
-    assert.equal(a!.car, 'A');
-    assert.equal(a!.certainty, 'likely');
-    const [between] = detectCharging(house(WINTER, 24, [[19, 21, 2.7]]), config);
+  it('gives a session the small battery can take to that car, whatever the power', () => {
+    for (const kw of [2.4, 3.0]) {
+      const [s] = detectCharging(house(WINTER, 24, [[19, 21, kw]]), config);
+      assert.deepEqual({ car: s!.car, certainty: s!.certainty }, { car: 'B', certainty: 'likely' });
+    }
+    const [nearLimit] = detectCharging(house(WINTER, 24, [[18, 21.5, 3.0]]), config);
+    assert.deepEqual({ car: nearLimit!.car, certainty: nearLimit!.certainty }, { car: 'B', certainty: 'uncertain' }, '10.5 kWh: also a partial charge of A');
+  });
+
+  it('tells cars with no battery limit apart by their power', () => {
+    const [b] = detectCharging(house(WINTER, 24, [[19, 21, 3.0]]), byPower);
+    assert.deepEqual({ car: b!.car, certainty: b!.certainty }, { car: 'B', certainty: 'likely' });
+    const [a] = detectCharging(house(WINTER, 24, [[19, 21, 2.4]]), byPower);
+    assert.deepEqual({ car: a!.car, certainty: a!.certainty }, { car: 'A', certainty: 'likely' });
+    const [between] = detectCharging(house(WINTER, 24, [[19, 21, 2.7]]), byPower);
     assert.equal(between!.certainty, 'uncertain');
   });
 
   it('counts the car at its level and leaves what runs with it to the house', () => {
-    const [s] = detectCharging(house(WINTER, 24, [[18, 22, 2.4], [19, 20, 2.2]]), config);
+    const [s] = detectCharging(house(WINTER, 24, [[18, 22, 2.4], [19, 20, 2.2]]), byPower);
     near(s!.kwh, 4 * 2.4);
     assert.equal(s!.car, 'A', 'the dryer on top does not make it the other car');
   });
@@ -119,22 +132,9 @@ describe('car charging recognition', () => {
     });
   });
 
-  it('calibrates the power on the sessions whose car is certain', () => {
-    // Three long charges of A measured at 2.8 kW (the season, the background) around a short one at 2.8.
-    const days = [0, 2, 4].map((d) => house(WINTER + d * 86400, 24, [[14, 22, 2.8]])).flat();
-    const short = house(WINTER + 6 * 86400, 24, [[19, 21, 2.8]]);
-    const alone = detectCharging(short, config);
-    assert.equal(alone[0]!.car, 'B', 'on its own 2.8 is closer to B');
-    const all = detectCharging([...days, ...short], config);
-    assert.equal(all.length, 4);
-    assert.deepEqual(all.slice(0, 3).map((s) => s.certainty), ['sure', 'sure', 'sure']);
-    assert.equal(all[3]!.car, 'A');
-    assert.equal(all[3]!.certainty, 'likely');
-  });
-
   it('estimates the car from the steps when the plateau sits on something else', () => {
     // 1.2 kW of cooling all afternoon, the car on top: the steps still measure the car.
-    const [s] = detectCharging(house(SUMMER, 24, [[12, 23, 1.2], [15, 17, 2.4]]), config);
+    const [s] = detectCharging(house(SUMMER, 24, [[12, 23, 1.2], [15, 17, 2.4]]), byPower);
     near(s!.carKw, 2.4);
     assert.equal(s!.car, 'A');
   });
@@ -143,13 +143,24 @@ describe('car charging recognition', () => {
 describe('car choice', () => {
   it('rules out a car the energy does not fit', () => {
     assert.deepEqual(classify(3.0, 20, CARS), { car: 'A', certainty: 'sure' });
-    assert.deepEqual(classify(3.0, 12, CARS), { car: 'B', certainty: 'likely' }, 'within 10 % of the battery');
+    assert.deepEqual(classify(3.0, 12, CARS), { car: 'B', certainty: 'uncertain' }, 'within 10 % of the battery, but near its limit');
   });
 
-  it('is likely within a third of the gap between the cars, uncertain beyond', () => {
-    assert.equal(classify(2.55, 5, CARS).certainty, 'likely');
-    assert.equal(classify(2.65, 5, CARS).certainty, 'uncertain');
-    assert.equal(classify(2.65, 5, CARS).car, 'A');
+  it('prefers the smallest battery that can take the session: it fills up most often', () => {
+    assert.deepEqual(classify(2.4, 5, CARS), { car: 'B', certainty: 'likely' });
+    const both = [
+      { name: 'A', kw: 2.4, maxKwh: 50 },
+      { name: 'B', kw: 3.0, maxKwh: 11 },
+    ];
+    assert.deepEqual(classify(2.4, 5, both), { car: 'B', certainty: 'likely' });
+    assert.deepEqual(classify(2.4, 30, both), { car: 'A', certainty: 'sure' });
+    assert.deepEqual(classify(2.4, 80, both), { car: 'A', certainty: 'uncertain' }, 'more than any battery: the biggest');
+  });
+
+  it('with no limits, is likely within a third of the gap between the powers, uncertain beyond', () => {
+    assert.equal(classify(2.55, 5, POWER_CARS).certainty, 'likely');
+    assert.equal(classify(2.65, 5, POWER_CARS).certainty, 'uncertain');
+    assert.equal(classify(2.65, 5, POWER_CARS).car, 'A');
   });
 
   it('is sure with a single car', () => {

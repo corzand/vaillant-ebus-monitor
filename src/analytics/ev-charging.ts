@@ -3,8 +3,10 @@
  * away what is measured directly (the heating heat pump from the bus, the water heater from its
  * plug). A charge is a step at a car's power held flat for at least an hour, or 30–45 minutes
  * perfectly flat. Each full quarter counts the car's level and what is above it (oven, washer)
- * stays with the house. Each session gets the most likely car: a car cannot take more energy
- * than its battery, and its level is the one closest to the plateau.
+ * stays with the house. Each session gets the most likely car, by its energy first: a car cannot
+ * take more than its battery, and among the cars that can, the one with the smallest battery fills
+ * up most often. The power decides only between cars the energy cannot tell apart: at quarter-hour
+ * resolution the plateau moves with whatever else runs, so close powers overlap.
  * Pure: no I/O.
  */
 import { HOME_TIME_ZONE, timeZoneOffsetSec } from './time.ts';
@@ -46,7 +48,10 @@ export interface HouseQuarter {
   kw: number;
 }
 
-/** sure: only this car fits the energy; likely: the plateau is close to its level; uncertain: in between. */
+/**
+ * sure: only this car can take the energy; likely: the smallest battery that can, or the closest
+ * power; uncertain: close to that battery's limit, or a power in between.
+ */
 export type Certainty = 'sure' | 'likely' | 'uncertain';
 
 export interface ChargingSession {
@@ -76,9 +81,10 @@ const BACKGROUND_DEFAULT_KW = 0.3;
 /** Inside a band, a car on top of the heat pump: at least this much above the heat pump, for 45 minutes. */
 const OVER_HEAT_PUMP_KW = 1.5;
 const OVER_HEAT_PUMP_Q = 3;
-/** Sessions whose car is certain from their energy, within this time, calibrate the others' power. */
-const CALIBRATION_SEC = 45 * 86_400;
-const CALIBRATION_MIN = 3;
+/** A session within the battery limit plus this margin still fits that car (the limit is approximate). */
+const LIMIT_MARGIN = 1.1;
+/** Above this share of the smallest battery the session could also be a partial charge of a bigger car. */
+const NEAR_LIMIT = 0.9;
 
 /** Thresholds from the cars' power: a run starts 0.4 kW under the weakest car, a level spans the cars ±. */
 function thresholds(cars: readonly Car[]) {
@@ -122,15 +128,23 @@ function runsOf(ts: readonly UnixSeconds[], P: ReadonlyMap<UnixSeconds, number>,
 }
 
 /** The most likely car for a plateau and an energy. */
-export function classify(levelKw: number, kwh: number, cars: readonly Car[]): { car: string; certainty: Certainty } {
-  const fits = cars.filter((c) => c.maxKwh === undefined || kwh <= c.maxKwh * 1.1);
-  const pool = fits.length > 0 ? fits : cars;
-  const byDistance = [...pool].sort((a, b) => Math.abs(levelKw - a.kw) - Math.abs(levelKw - b.kw));
+export function classify(carKw: number, kwh: number, cars: readonly Car[]): { car: string; certainty: Certainty } {
+  const limit = (c: Car) => c.maxKwh ?? Infinity;
+  if (cars.length === 1) return { car: cars[0]!.name, certainty: 'sure' };
+  const fits = cars.filter((c) => kwh <= limit(c) * LIMIT_MARGIN);
+  if (fits.length === 0) return { car: [...cars].sort((a, b) => limit(b) - limit(a))[0]!.name, certainty: 'uncertain' };
+  if (fits.length === 1) return { car: fits[0]!.name, certainty: 'sure' };
+  // Several cars can take it: the smallest battery fills up most often, in sessions like this one.
+  const smallest = Math.min(...fits.map(limit));
+  const candidates = fits.filter((c) => limit(c) === smallest);
+  if (candidates.length === 1) {
+    return { car: candidates[0]!.name, certainty: kwh <= smallest * NEAR_LIMIT ? 'likely' : 'uncertain' };
+  }
+  // Same battery (or none known): the closest power.
+  const byDistance = [...candidates].sort((a, b) => Math.abs(carKw - a.kw) - Math.abs(carKw - b.kw));
   const nearest = byDistance[0]!;
-  if (cars.length === 1) return { car: nearest.name, certainty: 'sure' };
-  if (pool.length === 1) return { car: nearest.name, certainty: fits.length === 1 ? 'sure' : 'uncertain' };
   const gap = Math.abs(byDistance[1]!.kw - nearest.kw);
-  return { car: nearest.name, certainty: Math.abs(levelKw - nearest.kw) <= gap / 3 ? 'likely' : 'uncertain' };
+  return { car: nearest.name, certainty: Math.abs(carKw - nearest.kw) <= gap / 3 ? 'likely' : 'uncertain' };
 }
 
 export function detectCharging(input: readonly HouseQuarter[], config: ChargingConfig): ChargingSession[] {
@@ -200,7 +214,10 @@ export function detectCharging(input: readonly HouseQuarter[], config: ChargingC
     }
     if (ev.size > 0) found.push({ ev, plateau: full.length > 0 ? full : [level] });
   }
-  return assignCars(found.map((f) => describe(f, P)), cars);
+  return found.map((f) => {
+    const s = describe(f, P);
+    return { ...s, ...classify(s.carKw, s.kwh, cars) };
+  });
 }
 
 /**
@@ -277,21 +294,4 @@ function describe(f: Found, P: ReadonlyMap<UnixSeconds, number>): Unassigned {
     kwh: quarters.reduce((s, q) => s + q.kw / 4, 0),
     quarters,
   };
-}
-
-/**
- * The car of each session. Sessions too large for every car but one are certain; within 45 days
- * around a session they tell how far the estimated power sits from the real one (the season, the
- * background), and that offset is taken away before choosing the closest car.
- */
-function assignCars(sessions: readonly Unassigned[], cars: readonly Car[]): ChargingSession[] {
-  const kwOf = new Map(cars.map((c) => [c.name, c.kw]));
-  const first = sessions.map((s) => ({ ...s, ...classify(s.carKw, s.kwh, cars) }));
-  const sure = first.filter((s) => s.certainty === 'sure' && cars.length > 1);
-  return first.map((s) => {
-    if (s.certainty === 'sure') return s;
-    const near = sure.filter((x) => Math.abs(x.start - s.start) <= CALIBRATION_SEC);
-    const offset = near.length >= CALIBRATION_MIN ? median(near.map((x) => x.carKw - kwOf.get(x.car)!)) : 0;
-    return { ...s, ...classify(s.carKw - offset, s.kwh, cars) };
-  });
 }

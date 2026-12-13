@@ -74,7 +74,7 @@ describe('car charging table', () => {
     addHouse(db, DAY + 86400, 24, [[20, 23, 2.4]]);
     const grown = tagger.update()!;
     assert.equal(grown.full, false);
-    assert.equal(grown.written, 8, 'the new quarters, and the session now long enough to be sure');
+    assert.equal(grown.written, 8, 'only the new quarters');
     assert.equal(chargingRows(db, DAY + 86400, DAY + 2 * 86400).size, 12);
   });
 
