@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { fly } from 'svelte/transition';
   import Nav from './Nav.svelte';
   import PeriodBar from './PeriodBar.svelte';
   import Dhw from './sections/Dhw.svelte';
@@ -9,9 +10,10 @@
   import Overview from './sections/Overview.svelte';
   import { setCatalog } from './lib/catalog';
   import { api, el } from './lib/dom';
-  import { route } from './lib/router';
+  import { lastMove, route } from './lib/router';
   import { period, pointerDown, reload } from './lib/state';
   import type { Catalog } from './lib/types';
+  import { enableSwipe } from './lib/swipe';
   import { refreshNow } from './sections/overview';
 
   let ready = $state(false);
@@ -36,8 +38,16 @@
         if ('preset' in period && !pointerDown && !document.getElementById('period')?.contains(document.activeElement)) reload();
       }, 5 * 60_000),
     ];
-    return () => timers.forEach(clearInterval);
+    const noSwipe = enableSwipe(document.body);
+    return () => {
+      timers.forEach(clearInterval);
+      noSwipe();
+    };
   });
+
+  /** A new section slides in from the side it comes from in the bar (not with reduced motion). */
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const slide = (node: Element) => fly(node, { x: lastMove * 40, duration: lastMove === 0 || still.matches ? 0 : 180 });
 
   // Each section starts at the top.
   $effect(() => {
@@ -59,17 +69,19 @@
       <PeriodBar />
     {/if}
     {#key $route.id}
-      {#if $route.id === 'energy'}
-        <Energy />
-      {:else if $route.id === 'heating'}
-        <Heating />
-      {:else if $route.id === 'dhw'}
-        <Dhw />
-      {:else if $route.id === 'events'}
-        <Events />
-      {:else}
-        <Overview />
-      {/if}
+      <div in:slide>
+        {#if $route.id === 'energy'}
+          <Energy />
+        {:else if $route.id === 'heating'}
+          <Heating />
+        {:else if $route.id === 'dhw'}
+          <Dhw />
+        {:else if $route.id === 'events'}
+          <Events />
+        {:else}
+          <Overview />
+        {/if}
+      </div>
     {/key}
   {/if}
 </main>
