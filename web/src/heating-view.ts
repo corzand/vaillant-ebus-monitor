@@ -74,6 +74,3 @@ export function cycleSpan(start: number, end: number): { from: number; to: numbe
   const margin = Math.max(20 * 60, Math.round((end - start) / 2));
   return { from: start - margin, to: end + margin };
 }
-
-/** Old setup, 1–8 November 2026: ~33 kWh in 8 days (brief), mean 10.3 °C and 77.5 degree-days (Open-Meteo). */
-export const OLD_SETUP = { kwhPerDay: 33 / 8, meanOutdoor: 10.3, degreeDaysPerDay: 77.5 / 8, kwhPerDegreeDay: 33 / 77.5 };

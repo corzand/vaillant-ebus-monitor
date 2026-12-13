@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { OLD_SETUP, type HeatingDay } from '../../heating-view';
+  import type { HeatingDay } from '../../heating-view';
   import { dayName, duration, fmt, withUnit } from '../../lib/dom';
 
-  /** One row per calendar day of the period, with the old setup as reference. */
+  /** One row per calendar day of the period, newest first. */
   let { days }: { days: HeatingDay[] } = $props();
 
   const share = (d: HeatingDay) => (d.kwh && d.compressorKwh !== null ? ` (${fmt((d.compressorKwh / d.kwh) * 100, 0)}%)` : '');
@@ -32,18 +32,10 @@
           <td>{duration(d.cycles.minSec)}</td>
         </tr>
       {/each}
-      <tr class="reference">
-        <td>Vecchio assetto (1–8 nov, media)</td>
-        <td>{withUnit(OLD_SETUP.meanOutdoor, '°C')}</td>
-        <td>{fmt(OLD_SETUP.degreeDaysPerDay)}</td>
-        <td>{fmt(OLD_SETUP.kwhPerDay)}</td>
-        <td>{fmt(OLD_SETUP.kwhPerDegreeDay, 2)}</td>
-        <td>—</td><td>—</td><td>—</td><td>—</td>
-      </tr>
     </tbody>
   </table>
 </div>
 <p class="empty-note">
-  kWh elettrici dal contatore della centralina (lo stesso del display e del vecchio assetto), risoluzione 1 kWh. "Solo compressore" è la somma della potenza istantanea: non conta
+  kWh elettrici dal contatore della centralina (lo stesso del display), risoluzione 1 kWh. "Solo compressore" è la somma della potenza istantanea: non conta
   standby e consumi sotto 0,1 kW. Cicli: finestra 08–08 che termina il giorno dopo.
 </p>

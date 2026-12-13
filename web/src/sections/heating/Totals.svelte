@@ -2,7 +2,6 @@
   import Card from '../../components/Card.svelte';
   import { comparison, comparisonDegrees, comparisonPoints, outdoorWarning, type Better, type Comparison } from '../../compare';
   import { euro } from '../../cost';
-  import { OLD_SETUP } from '../../heating-view';
   import { duration, fmt, withUnit } from '../../lib/dom';
   import type { PeriodSummary } from '../../lib/types';
 
@@ -85,7 +84,7 @@
     value={perDegreeDay === null ? '—' : fmt(perDegreeDay.value, 2)}
     sub={perDegreeDay === null
       ? 'serve almeno un giorno intero con contatore e meteo'
-      : `su ${perDegreeDay.days === 1 ? '1 giorno' : `${perDegreeDay.days} giorni`} · vecchio assetto ${fmt(OLD_SETUP.kwhPerDegreeDay, 2)}`}
+      : `su ${perDegreeDay.days === 1 ? '1 giorno' : `${perDegreeDay.days} giorni`}`}
     compare={vs(perDegreeDay?.value ?? null, (x) => x.perDegreeDay?.value ?? null, 'lower', (v) => fmt(v, 2))}
   />
   <Card
