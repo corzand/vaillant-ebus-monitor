@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import EventList from '../components/EventList.svelte';
   import StackedBars from '../components/StackedBars.svelte';
   import TimeChart from '../components/TimeChart.svelte';
@@ -14,11 +13,10 @@
   import Cycles from './heating/Cycles.svelte';
   import DaysTable from './heating/DaysTable.svelte';
   import Totals from './heating/Totals.svelte';
-  import { refreshNow } from './overview';
 
   /**
-   * Riscaldamento (aroTHERM): now, the figures of the period, the days, the charts, the cycles, the
-   * anomalies and the settings. Each part loads on its own, so a slow one does not hold the others.
+   * Riscaldamento (aroTHERM): the figures of the period, the days, the charts, the cycles, the
+   * anomalies, the days table and the settings ("Adesso" is above the period bar, heating/Now.svelte). Each part loads on its own, so a slow one does not hold the others.
    */
   const TEMP: Line[] = [
     { key: 'flowTemp', color: '--flow' },
@@ -48,8 +46,7 @@
   // The modulation chart is a technical detail: open on a large screen, closed on the phone.
   let technical = $state(window.matchMedia('(min-width: 641px)').matches);
 
-  // "Adesso" and the current parameters (the App refreshes them every 30 s).
-  onMount(() => void refreshNow());
+  // The current parameters (#params) are drawn with "Adesso" (heating/Now.svelte, above the period bar).
 
   // The same APIs on the period compared with (the bus is read live: no cut needed).
   $effect(() => {
@@ -117,11 +114,6 @@
   );
   const before = $derived($compareSpanStore ? (other ? { s: other.summary, perDegreeDay: periodKwhPerDegreeDay(other.days) } : undefined) : undefined);
 </script>
-
-<section aria-labelledby="now-title">
-  <h2 id="now-title">Adesso</h2>
-  <div id="now-cards" class="cards totals"></div>
-</section>
 
 <section aria-labelledby="totals-title">
   <h2 id="totals-title">Totali del periodo</h2>
@@ -192,6 +184,15 @@
   {/if}
 </section>
 
+<section aria-labelledby="days-title">
+  <h2 id="days-title">Giorni</h2>
+  {#if errors['days']}
+    <p class="empty-note">Errore: {errors['days']}</p>
+  {:else if days}
+    <DaysTable {days} />
+  {/if}
+</section>
+
 <section aria-labelledby="params-title">
   <h2 id="params-title">Impostazioni</h2>
   <h3>Attuali</h3>
@@ -201,15 +202,6 @@
     <p class="hint">Nessuna modifica nel periodo.</p>
   {:else}
     <EventList events={changes} />
-  {/if}
-</section>
-
-<section aria-labelledby="days-title">
-  <h2 id="days-title">Giorni</h2>
-  {#if errors['days']}
-    <p class="empty-note">Errore: {errors['days']}</p>
-  {:else if days}
-    <DaysTable {days} />
   {/if}
 </section>
 

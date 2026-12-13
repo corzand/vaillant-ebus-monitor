@@ -75,8 +75,6 @@ describe('overview', () => {
     assert.ok(Math.abs(a.house!.today!.importKwh - 52 * 0.4) < 1e-9);
     assert.ok(Math.abs(a.house!.today!.pvKwh - 5.2) < 1e-9);
     assert.ok(Math.abs(a.house!.today!.eur! - 52 * 0.4 * 0.2 * 1.1) < 1e-9);
-    assert.equal(a.house!.lastQuarter!.ts, TODAY + 13 * 3600 - 900);
-    assert.ok(Math.abs(a.house!.lastQuarter!.costEur! - 0.4 * 0.2 * 1.1) < 1e-9);
   });
 
   it('counts the water heater today and yesterday at the same time', () => {

@@ -24,23 +24,20 @@ export function duration(sec: number | null): string {
 const when = new Intl.DateTimeFormat('it-IT', { timeZone: HOME_TIME_ZONE, weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const dayName = new Intl.DateTimeFormat('it-IT', { timeZone: 'UTC', weekday: 'short', day: '2-digit', month: '2-digit' });
 
-const change = (value: number, ref: number) => `${value <= ref ? '' : '+'}${number(((value - ref) / ref) * 100, 0)}%`;
-
 /** Plain-text daily report in Italian, for the email. */
 export function formatDailyReport(r: DailyReport): { subject: string; text: string } {
   const partial = r.partial ?? false;
   const anomalies = Object.entries(r.anomalies).filter(([, n]) => n > 0);
   const c = r.counterDay ?? null;
   const recent = r.counterRecent ?? null;
-  const old = r.comparison.oldSetupKwhPerDegreeDay;
 
   const lines = [
     `Periodo: ${when.format(new Date(r.window.start * 1000))} → ${when.format(new Date(r.window.end * 1000))}`,
     '',
     ...counterLines(r),
-    recent === null
-      ? 'Confronto con il vecchio assetto: non disponibile'
-      : `${recent.days === 1 ? 'Ultimo giorno' : `Ultimi ${recent.days} giorni`}: ${number(recent.kwh, 0)} kWh su ${number(recent.degreeDays)} gradi-giorno → ${number(recent.kwhPerDegreeDay, 2)} kWh/GG; vecchio assetto ${number(old, 2)} (${change(recent.kwhPerDegreeDay, old)}), stessa misura`,
+    ...(recent === null
+      ? []
+      : [`${recent.days === 1 ? 'Ultimo giorno' : `Ultimi ${recent.days} giorni`}: ${number(recent.kwh, 0)} kWh su ${number(recent.degreeDays)} gradi-giorno → ${number(recent.kwhPerDegreeDay, 2)} kWh/GG`]),
     '',
     `Ultime 24 ore, dalla potenza istantanea della pompa di calore (solo compressore: non conta standby e consumi sotto 0,1 kW):`,
     `Energia elettrica del compressore: ${number(r.electricKwh)} kWh; termica ${number(r.thermalKwh)} kWh; rapporto ${number(r.cop)}`,

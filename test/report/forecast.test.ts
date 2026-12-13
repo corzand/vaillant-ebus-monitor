@@ -41,7 +41,7 @@ function report(date: string, kwhPerDegreeDay: number | null, degreeDays: number
     cycles: { count: 0, completeCount: 0, avgSec: null, minSec: null },
     meanFlowRunning: null,
     anomalies: {},
-    comparison: { previousKwhPerDegreeDay: null, oldSetupKwhPerDegreeDay: 0.43 },
+    comparison: { previousKwhPerDegreeDay: null },
     forecast: null,
     forecastCheck: null,
   } as DailyReport;

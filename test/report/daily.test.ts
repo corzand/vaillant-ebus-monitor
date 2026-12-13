@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { reportWindow } from '../../src/analytics/time.ts';
-import { computeDailyReport, OLD_SETUP, type DailyInput } from '../../src/report/daily.ts';
+import { computeDailyReport, type DailyInput } from '../../src/report/daily.ts';
 import { counterRatio } from '../../src/report/forecast.ts';
 import { formatDailyReport } from '../../src/report/format.ts';
 
@@ -113,7 +113,6 @@ describe('computeDailyReport', () => {
 
   it('carries the anomalies and the comparisons', () => {
     assert.deepEqual(r.anomalies, { short_cycle: 1 });
-    assert.equal(r.comparison.oldSetupKwhPerDegreeDay, OLD_SETUP.kwhPerDegreeDay);
     const next = computeDailyReport({ ...day(), previous: r });
     assert.equal(next.comparison.previousKwhPerDegreeDay, r.kwhPerDegreeDay);
   });
@@ -190,8 +189,8 @@ describe('formatDailyReport', () => {
     assert.match(subject, /^Report del 2026-11-13: gio 12\/11 2 kWh, 0,19 kWh\/GG$/);
     assert.match(text, /Consumo elettrico di gio 12\/11 \(contatore della centralina, come il display, ±1 kWh\): 2 kWh con 10,5 gradi-giorno \(9,5 °C\) → 0,19 kWh\/GG/);
     assert.match(text, /Stesso giorno, solo compressore: 3,9 kWh/);
-    // 0.40 against the old setup's 0.426: 6% less.
-    assert.match(text, /Ultimi 2 giorni: 8 kWh su 20,0 gradi-giorno → 0,40 kWh\/GG; vecchio assetto 0,43 \(-6%\), stessa misura/);
+    assert.match(text, /Ultimi 2 giorni: 8 kWh su 20,0 gradi-giorno → 0,40 kWh\/GG\n/);
+    assert.doesNotMatch(text, /vecchio assetto/);
     assert.match(text, /Energia elettrica del compressore: 4,1 kWh; termica 24,5 kWh; rapporto 6,0/);
     assert.match(text, /cicli corti del compressore \(1\)/);
   });
@@ -202,6 +201,6 @@ describe('formatDailyReport', () => {
     const { subject, text } = formatDailyReport(computeDailyReport(input));
     assert.match(subject, /contatore n\/d$/);
     assert.match(text, /Consumo elettrico di ieri \(contatore della centralina\): non disponibile/);
-    assert.match(text, /Confronto con il vecchio assetto: non disponibile/);
+    assert.doesNotMatch(text, /vecchio assetto|Ultimi \d+ giorni/);
   });
 });
