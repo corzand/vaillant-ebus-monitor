@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS solar (
 CREATE TABLE IF NOT EXISTS ev_charging (
   ts INTEGER PRIMARY KEY, session INTEGER NOT NULL, car TEXT NOT NULL, certainty TEXT NOT NULL, wh REAL NOT NULL
 );
+-- Regulated charges of domestic electricity as ARERA publishes them, one row per month (src/tariff/arera.ts).
+CREATE TABLE IF NOT EXISTS regulated_charges (month TEXT PRIMARY KEY, data TEXT NOT NULL, fetched INTEGER NOT NULL) WITHOUT ROWID;
 -- Power-monitoring plugs (src/tuya/), one row per minute and plug: the water heater is device 'dhw'.
 CREATE TABLE IF NOT EXISTS plug (
   device TEXT NOT NULL, ts INTEGER NOT NULL,

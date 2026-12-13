@@ -35,6 +35,16 @@ export interface PeriodCost {
   exportEur: number | null;
   last: { ts: number; band: Band; importKwh: number; eur: number; exportKwh: number; exportEur: number | null } | null;
   rates: { eurPerKwh: Record<Band, number>; fixedEurPerDay: number; exportEurPerKwh: Record<Band, number> | null } | null;
+  /** Latest month of the regulated charges published by ARERA in use (YYYY-MM); null = the settings' values. */
+  regulatedUntil?: string | null;
+}
+
+const MONTH_NAMES = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+
+/** "novembre 2026" from "2026-11". */
+export function monthName(month: string): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  return `${MONTH_NAMES[m - 1]} ${y}`;
 }
 
 /** The bill's sections, as Italian bills print them, from the items. */

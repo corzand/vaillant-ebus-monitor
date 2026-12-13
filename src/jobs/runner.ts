@@ -22,6 +22,7 @@ import { fetchForecast, fetchRecent, storeWeather, type HourlyTemp } from '../we
 import { runAnalysis, runRetention, type LowRegimeEvent } from './analysis.ts';
 import { runHourlyAggregation } from './hourly.ts';
 import { formatOffersMail, scanOffers } from '../offers/scan.ts';
+import { fetchAreraMonths, storeRegulatedMonths, type TariffSource } from '../tariff/arera.ts';
 import { dailyAt, everyMinutes, hourlyAt, weeklyAt } from './schedule.ts';
 
 /** Anomalies worth an email as soon as they appear; the others go in the daily report. */
@@ -51,6 +52,8 @@ export interface JobDeps {
   charging?: ChargingTagger;
   /** The plugs with settings (water heater, recirculation pump). */
   plugs?: readonly PlugReader[];
+  /** The tariff in use, whose regulated charges follow ARERA's monthly file with TARIFF_REGULATED=arera. */
+  tariff?: TariffSource;
 }
 
 /** Periodic jobs. Each one is skipped while the clock is not synchronised and never throws. */
@@ -78,6 +81,8 @@ export class Jobs {
       everyMinutes(1, 0, () => void this.plugs()),
       // New offers mostly start on Tuesday, Thursday or Friday at midnight; the portal's file of the day is out at 01:00.
       weeklyAt(5, 7, 30, () => void this.offers()),
+      // ARERA publishes a month's regulated charges a few days after it ends: a small file, read daily.
+      dailyAt(6, 20, () => void this.regulatedCharges()),
     );
     void this.startup();
   }
@@ -243,6 +248,24 @@ export class Jobs {
     }
   }
 
+  /** ARERA's monthly regulated charges, stored when new or corrected; the tariff then uses them. */
+  async regulatedCharges(): Promise<void> {
+    const arera = this.d.config.regulatedFromArera;
+    const now = this.now();
+    if (!arera || !this.d.tariff || now === null) return;
+    try {
+      const { months, errors } = await fetchAreraMonths(now, fetch, arera.url);
+      if (errors.length > 0) this.d.log('warn', 'ARERA regulated charges: sheets not read', { errors });
+      const changed = storeRegulatedMonths(this.d.db, months, now);
+      if (changed.length > 0) {
+        this.d.tariff.invalidate();
+        this.d.log('info', 'ARERA regulated charges updated', { months: changed, latest: months.at(-1)?.month });
+      }
+    } catch (err) {
+      this.d.log('warn', 'ARERA regulated charges not read', { error: (err as Error).message });
+    }
+  }
+
   /** Car charging recognised again on the new quarters (the whole history when the rules changed). */
   charging(): void {
     if (!this.d.charging) return;
@@ -275,6 +298,7 @@ export class Jobs {
     // At the first start with new rules or settings, the whole history (a year takes well under a second).
     this.charging();
     await this.weather();
+    await this.regulatedCharges();
     await this.controllerClock();
     // A test left open by a restart (a deploy during the test) is closed here, when due.
     await this.restartTest();

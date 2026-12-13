@@ -31,6 +31,12 @@ describe('XML of the offers', () => {
     assert.equal(textAt(offers[1], 'DettaglioOfferta/NOME_OFFERTA'), '<b>Fissa</b>');
   });
 
+  it('reads attributes, quoted either way and with entities', () => {
+    const el = parseXml(`<sheet name="uno &amp; due" r:id='rId1' sheetId="1"><c r="C14" t="s"/></sheet>`);
+    assert.deepEqual(el.attrs, { name: 'uno & due', 'r:id': 'rId1', sheetId: '1' });
+    assert.deepEqual(el.children[0]!.attrs, { r: 'C14', t: 's' });
+  });
+
   it('drops namespace prefixes and refuses broken documents', () => {
     assert.equal(textAt(parseXml('<ns2:a xmlns:ns2="x"><ns2:b>1</ns2:b></ns2:a>'), 'b'), '1');
     assert.throws(() => parseXml('<a><b></a>'), /unexpected <\/a>/);

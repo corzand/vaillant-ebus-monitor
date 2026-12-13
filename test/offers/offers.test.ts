@@ -158,7 +158,7 @@ describe('Portale Offerte files and settings', () => {
   it('reads the zone as ISTAT codes', () => {
     assert.equal(offersConfig({}), undefined);
     assert.deepEqual(offersConfig({ OFFERS_ZONE: '08/037/037006' }), { region: '08', province: '037', municipality: '037006', resident: true, portalUrl: 'https://www.ilportaleofferte.it/portaleOfferte/resources/opendata/csv' });
-    assert.equal(offersConfig({ OFFERS_ZONE: '08/037/037006', OFFERS_RESIDENT: 'no' })!.resident, false);
+    assert.equal(offersConfig({ OFFERS_ZONE: '08/037/037006', TARIFF_RESIDENT: 'no' })!.resident, false);
     assert.throws(() => offersConfig({ OFFERS_ZONE: 'Bologna' }), /ISTAT codes/);
     assert.throws(() => offersConfig({ OFFERS_ZONE: '08/037/036006' }), /starts with its province/);
   });

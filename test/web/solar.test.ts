@@ -14,6 +14,7 @@ import { openDb, type Db } from '../../src/store/db.ts';
 import { Store } from '../../src/store/store.ts';
 import { createWebServer } from '../../src/web/server.ts';
 import { tariffConfig } from '../../src/config.ts';
+import type { TariffProvider } from '../../src/tariff/arera.ts';
 
 const NOW = Math.floor(Date.now() / 1000);
 const QUARTER = Math.floor((NOW - 3600) / 900) * 900;
@@ -27,7 +28,7 @@ describe('web server, photovoltaic routes', () => {
   let tokenCalls = 0;
 
   let withTariff: string;
-  const listen = async (solar?: SolarSync, tariff?: ReturnType<typeof tariffConfig>) => {
+  const listen = async (solar?: SolarSync, tariff?: TariffProvider) => {
     const tk = new TimeKeeper(() => true);
     const store = new Store(db, {}, tk, { maxPendingSec: 3600 });
     const acquisition = { health: () => ({ ok: true }), latest: () => undefined } as unknown as Acquisition;
@@ -59,7 +60,8 @@ describe('web server, photovoltaic routes', () => {
     });
     withSolar = await listen(solar);
     without = await listen();
-    withTariff = await listen(solar, tariffConfig({ TARIFF_ENERGY_EUR_KWH: '0.20', TARIFF_SUPPLY_EUR_YEAR: '120', TARIFF_VAT: '0.10' }));
+    const tariff = tariffConfig({ TARIFF_ENERGY_EUR_KWH: '0.20', TARIFF_SUPPLY_EUR_YEAR: '120', TARIFF_VAT: '0.10' })!;
+    withTariff = await listen(solar, { current: () => tariff, regulatedUntil: () => '2026-11' });
   });
 
   after(async () => {
@@ -95,6 +97,7 @@ describe('web server, photovoltaic routes', () => {
     assert.equal(body.cost.to, QUARTER + 900);
     assert.ok(body.cost.fixedEur > 0 && body.cost.fixedEur < 0.01, 'a quarter of 120 €/year');
     assert.ok(Math.abs(body.cost.totalEur - body.cost.variableEur - body.cost.fixedEur) < 1e-12);
+    assert.equal(body.cost.regulatedUntil, '2026-11');
   });
 
   it('sends the browser to SolarEdge and accepts only its own callback', async () => {

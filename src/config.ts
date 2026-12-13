@@ -5,6 +5,7 @@ import type { MailConfig } from './notify/notifier.ts';
 import type { GridCorrection } from './solaredge/grid.ts';
 import type { SolarEdgeConfig } from './solaredge/sync.ts';
 import { PORTAL_URL } from './offers/portal.ts';
+import { ARERA_URL } from './tariff/arera.ts';
 import { parseSchedule, type KwhCharge, type Schedule, type Tariff, type YearCharge } from './tariff/tariff.ts';
 import type { PlugConfig } from './tuya/plug.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
@@ -62,6 +63,13 @@ export interface Config {
   charging: ChargingConfig | undefined;
   /** The electricity tariff (TARIFF_*), for the cost of the grid import; unset = no cost shown. */
   tariff: Tariff | undefined;
+  /** The home is the household's residence (TARIFF_RESIDENT, default yes): regulated charges and offers differ. */
+  resident: boolean;
+  /**
+   * TARIFF_REGULATED=arera: dispatching, transport and system charges from the monthly file ARERA
+   * publishes (src/tariff/arera.ts) instead of the TARIFF_ settings, from its first month on.
+   */
+  regulatedFromArera: { url: string } | undefined;
   /**
    * The weekly scan of the Portale Offerte for a cheaper fixed-price offer (src/offers/): the home's
    * zone as ISTAT codes and whether it is the household's residence. Unset (OFFERS_ZONE) = no scan.
@@ -114,20 +122,34 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
+    resident: residentConfig(env),
+    regulatedFromArera: regulatedConfig(env),
     offers: offersConfig(env),
   };
 }
 
-/** OFFERS_ZONE=region/province/municipality, ISTAT codes (e.g. 08/037/037006); OFFERS_RESIDENT=no for a second home. */
+function residentConfig(env: NodeJS.ProcessEnv): boolean {
+  const resident = env['TARIFF_RESIDENT'] || 'yes';
+  if (resident !== 'yes' && resident !== 'no') throw new Error('TARIFF_RESIDENT is yes or no');
+  return resident === 'yes';
+}
+
+function regulatedConfig(env: NodeJS.ProcessEnv): Config['regulatedFromArera'] {
+  const source = env['TARIFF_REGULATED'];
+  if (!source || source === 'settings') return undefined;
+  if (source !== 'arera') throw new Error(`TARIFF_REGULATED is arera or settings, got "${source}"`);
+  if (!env['TARIFF_ENERGY_EUR_KWH']) throw new Error('TARIFF_REGULATED needs the TARIFF_ settings');
+  return { url: env['TARIFF_ARERA_URL'] || ARERA_URL };
+}
+
+/** OFFERS_ZONE=region/province/municipality, ISTAT codes (e.g. 08/037/037006); the household as TARIFF_RESIDENT says. */
 export function offersConfig(env: NodeJS.ProcessEnv): OffersConfig | undefined {
   const zone = env['OFFERS_ZONE'];
   if (!zone) return undefined;
   const m = /^(\d{2})\/(\d{3})\/(\d{6})$/.exec(zone.trim());
   if (!m) throw new Error(`OFFERS_ZONE: expected ISTAT codes region/province/municipality like 08/037/037006, got "${zone}"`);
   if (!m[3]!.startsWith(m[2]!)) throw new Error('OFFERS_ZONE: the municipality code starts with its province code');
-  const resident = env['OFFERS_RESIDENT'] ?? 'yes';
-  if (resident !== 'yes' && resident !== 'no') throw new Error('OFFERS_RESIDENT is yes or no');
-  return { region: m[1]!, province: m[2]!, municipality: m[3]!, resident: resident === 'yes', portalUrl: env['OFFERS_PORTAL_URL'] || PORTAL_URL };
+  return { region: m[1]!, province: m[2]!, municipality: m[3]!, resident: residentConfig(env), portalUrl: env['OFFERS_PORTAL_URL'] || PORTAL_URL };
 }
 
 const TARIFF_KWH: Record<KwhCharge, string> = {
