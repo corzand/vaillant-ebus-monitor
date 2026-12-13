@@ -103,7 +103,7 @@ describe('offers of the Portale Offerte', () => {
 
   it('ranks the offers against the current tariff, one per offer name, and writes the mail', () => {
     const current = { eurPerKwh: { F1: 0.1, F2: 0.1, F3: 0.1 }, fixedPerYear: 72 };
-    const r = rankOffers(DOC, PARAMS, HOME, current, NOW, '2026-12-18', 0.018);
+    const r = rankOffers(DOC, PARAMS, HOME, current, NOW, '2026-12-18');
     close(r.current.total, (400 + 72 + 80 + REGULATED) * 1.1, 1e-9);
     assert.deepEqual(r.best.map((o) => o.name), ['Scaglioni', 'Fasce', 'Primi mesi', 'Mono', 'Nella provincia']);
     assert.equal(r.counts.domestic, 10);
@@ -118,13 +118,12 @@ describe('offers of the Portale Offerte', () => {
     assert.match(mail.text, /2\. Fasce .*\n.*\n {3}energia F1 0,2000 €\/kWh, F2 0,1500 €\/kWh, F3 0,1000 €\/kWh, quota fissa 40 € l'anno/);
     assert.match(mail.text, /sconti contati \(62 €\): Benvenuto, Bolletta web/);
     assert.ok(!mail.text.includes('4. '), 'three offers only');
-    assert.match(mail.text, /aggiungi 2026-12-01:0.02 a TARIFF_DISPATCH_EUR_KWH/);
+    assert.match(mail.text, /CdispD stimato dal portale, 0,02 €\/kWh/);
   });
 
   it('says when an offer is cheaper', () => {
-    const r = rankOffers(DOC, PARAMS, HOME, { eurPerKwh: { F1: 0.2, F2: 0.2, F3: 0.2 }, fixedPerYear: 72 }, NOW, '2026-12-18', 0.02);
+    const r = rankOffers(DOC, PARAMS, HOME, { eurPerKwh: { F1: 0.2, F2: 0.2, F3: 0.2 }, fixedPerYear: 72 }, NOW, '2026-12-18');
     assert.match(formatOffersMail(r).subject, /^offerte luce: Scaglioni costa \d+ € l'anno in meno \(−\d+,\d%\)$/);
-    assert.ok(!formatOffersMail(r).text.includes('CdispD in vigore'), 'no hint when the dispatching charge is up to date');
   });
 });
 

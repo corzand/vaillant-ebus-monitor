@@ -36,9 +36,11 @@ export interface ScanResult {
   resident: boolean;
   current: YearCost;
   counts: { domestic: number; fixed: number; compared: number; excluded: Partial<Record<Exclusion, number>> };
-  /** The CdispD in force, and the dispatching charge of the configured tariff today. */
+  /**
+   * The CdispD the portal uses (a quarterly estimate: bills charge the month's own value, which can
+   * differ a lot), applied alike to the current tariff and to every offer.
+   */
   cdispd: number;
-  configuredDispatch: number | null;
   /** Cheapest first, one per supplier and offer name. */
   best: RankedOffer[];
 }
@@ -54,7 +56,6 @@ export function rankOffers(
   current: { eurPerKwh: Record<Band, number>; fixedPerYear: number },
   now: UnixSeconds,
   day: string,
-  configuredDispatch: number | null,
 ): ScanResult {
   const regulated = regulatedParams(params, household);
   const currentYear = currentCost(current, household, regulated);
@@ -104,7 +105,6 @@ export function rankOffers(
     current: currentYear,
     counts,
     cdispd: regulated.cdispd,
-    configuredDispatch,
     best,
   };
 }
@@ -132,13 +132,11 @@ export async function scanOffers(deps: ScanDeps, now: UnixSeconds): Promise<Scan
   };
   const eurPerKwh = Object.fromEntries(BANDS.map((b) => [b, valueAt(deps.tariff.kwh.energy, now, b) ?? 0])) as Record<Band, number>;
   const fixedPerYear = valueAt(deps.tariff.year.supplyFixed, now) ?? 0;
-  const dispatch = deps.tariff.kwh.dispatch.length > 0 ? valueAt(deps.tariff.kwh.dispatch, now) : null;
-  return rankOffers(portal.offersXml, portal.params, household, { eurPerKwh, fixedPerYear }, now, portal.day, dispatch);
+  return rankOffers(portal.offersXml, portal.params, household, { eurPerKwh, fixedPerYear }, now, portal.day);
 }
 
 const eur = (v: number, digits = 0) => `${v.toLocaleString('it-IT', { minimumFractionDigits: digits, maximumFractionDigits: digits })} €`;
 const kwhPrice = (v: number) => `${v.toLocaleString('it-IT', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} €/kWh`;
-const dispatchPrice = (v: number) => `${v.toLocaleString('it-IT', { minimumFractionDigits: 6, maximumFractionDigits: 6 })} €/kWh`;
 const pct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toLocaleString('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${eur(Math.abs(v))}`;
 const itDay = (day: string) => day.split('-').reverse().join('/');
@@ -206,14 +204,7 @@ export function formatOffersMail(r: ScanResult): { subject: string; text: string
     .join(', ');
   lines.push(
     `Offerte domestiche nel file: ${r.counts.domestic}, di cui ${r.counts.fixed} a prezzo fisso; confrontate ${r.counts.compared}${excluded ? ` (escluse: ${excluded})` : ''}. Le offerte a prezzo variabile non sono considerate.`,
-    'Il confronto è sulla bolletta intera del primo anno: energia, commercializzazione e sconti del venditore; dispacciamento (CdispD), trasporto, oneri di sistema e accise in vigore, uguali per tutti; IVA. Gli sconti contano solo se non hanno condizioni o chiedono bolletta elettronica e domiciliazione. Prima di cambiare leggi le condizioni dell\'offerta: alcune limitazioni sono scritte solo nel testo.',
+    `Il confronto è sulla bolletta intera del primo anno: energia, commercializzazione e sconti del venditore; dispacciamento (CdispD stimato dal portale, ${r.cdispd.toLocaleString('it-IT', { maximumFractionDigits: 6 })} €/kWh), trasporto, oneri di sistema e accise in vigore, uguali per tutti; IVA. Gli sconti contano solo se non hanno condizioni o chiedono bolletta elettronica e domiciliazione. Prima di cambiare leggi le condizioni dell'offerta: alcune limitazioni sono scritte solo nel testo.`,
   );
-  if (r.configuredDispatch !== null && Math.abs(r.configuredDispatch - r.cdispd) > 1e-7) {
-    const [y, m] = r.day.split('-');
-    lines.push(
-      '',
-      `Il CdispD in vigore è ${dispatchPrice(r.cdispd)}, nella tariffa configurata ${dispatchPrice(r.configuredDispatch)}: se la bolletta lo conferma, aggiungi ${y}-${m}-01:${r.cdispd} a TARIFF_DISPATCH_EUR_KWH.`,
-    );
-  }
   return { subject, text: lines.join('\n') };
 }
