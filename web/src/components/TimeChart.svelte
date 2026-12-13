@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import type uPlot from 'uplot';
   import type { Span } from '../period';
   import { destroyCharts, drawChart, type Line } from '../lib/charts';
   import type { Series, StoredEvent } from '../lib/types';
@@ -12,10 +13,11 @@
     span,
     changes = [],
     yRange = undefined,
-  }: { id: string; lines: Line[]; series: Series; span: Span; changes?: StoredEvent[]; yRange?: [number, number] | undefined } = $props();
+    plugins = [],
+  }: { id: string; lines: Line[]; series: Series; span: Span; changes?: StoredEvent[]; yRange?: [number, number] | undefined; plugins?: uPlot.Plugin[] } = $props();
 
   $effect(() => {
-    drawChart(id, lines, series, changes, span, yRange);
+    drawChart(id, lines, series, changes, span, yRange, plugins);
   });
   onDestroy(() => destroyCharts([id]));
 </script>

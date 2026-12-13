@@ -27,7 +27,8 @@ export interface DhwSummary {
   /** Share of the span covered by readings, 0–1. */
   coverage: number;
   cycles: { count: number; avgSec: number | null; maxSec: number | null };
-  heater: { starts: number; sec: number; kwh: number };
+  /** The immersion heater: its starts, time on and own energy, and each of its runs. */
+  heater: { starts: number; sec: number; kwh: number; runs: (Run & { kwh: number })[] };
   /** Median power while not running (electronics, standby). */
   standbyW: number | null;
 }
@@ -73,13 +74,15 @@ export function summarizeDhw(rows: readonly PlugRow[], from: UnixSeconds, to: Un
   // Compressor share while the heater is on: the last reading with the compressor alone in the same
   // running stretch; 0 when the heater started on its own (e.g. in very cold air).
   let compressorW = 0;
+  const heaterWhAt = inSpan.map(() => 0);
   inSpan.forEach((r, i) => {
     wh += (r.powerW * dt[i]!) / 3600;
     covered += dt[i]!;
     const previous = inSpan[i - 1];
     if (r.powerW < RUNNING_W || (previous !== undefined && r.ts - previous.ts > MAX_GAP_SEC)) compressorW = 0;
     if (r.powerW >= RUNNING_W && r.powerW < HEATER_W) compressorW = r.powerW;
-    if (r.powerW >= HEATER_W) heaterWh += (Math.max(0, r.powerW - compressorW) * dt[i]!) / 3600;
+    if (r.powerW >= HEATER_W) heaterWhAt[i] = (Math.max(0, r.powerW - compressorW) * dt[i]!) / 3600;
+    heaterWh += heaterWhAt[i]!;
     if (r.powerW < RUNNING_W) idle.push(r.powerW);
   });
   const cycles = runsAbove(inSpan, RUNNING_W, to);
@@ -94,9 +97,48 @@ export function summarizeDhw(rows: readonly PlugRow[], from: UnixSeconds, to: Un
       avgSec: durations.length ? durations.reduce((a, b) => a + b, 0) / durations.length : null,
       maxSec: durations.length ? Math.max(...durations) : null,
     },
-    heater: { starts: heater.length, sec: heater.reduce((a, h) => a + h.end - h.start, 0), kwh: heaterWh / 1000 },
+    heater: {
+      starts: heater.length,
+      sec: heater.reduce((a, h) => a + h.end - h.start, 0),
+      kwh: heaterWh / 1000,
+      runs: heater.map((h) => ({ ...h, kwh: inSpan.reduce((sum, r, i) => (r.ts >= h.start && r.ts < h.end ? sum + heaterWhAt[i]! : sum), 0) / 1000 })),
+    },
     standbyW: idle.length ? idle[Math.floor(idle.length / 2)]! : null,
   };
+}
+
+/** First index of the rows (sorted) at or after `t`. */
+function firstAtOrAfter(rows: readonly PlugRow[], t: UnixSeconds): number {
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid]!.ts < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export interface DhwDay {
+  /** The day's local midnight. */
+  ts: UnixSeconds;
+  kwh: number;
+  heaterKwh: number;
+  coverage: number;
+}
+
+/**
+ * The water heater day by day over [from, to): `dayStarts` are the local midnights, the first at or
+ * before `from`. The first and last days count only their part inside the span.
+ */
+export function dhwDays(rows: readonly PlugRow[], dayStarts: readonly UnixSeconds[], from: UnixSeconds, to: UnixSeconds): DhwDay[] {
+  return dayStarts
+    .map((start, i) => ({ ts: start, a: Math.max(from, start), b: Math.min(to, dayStarts[i + 1] ?? to) }))
+    .filter((d) => d.a < d.b)
+    .map(({ ts, a, b }) => {
+      const s = summarizeDhw(rows.slice(firstAtOrAfter(rows, a), firstAtOrAfter(rows, b)), a, b);
+      return { ts, kwh: s.kwh, heaterKwh: s.heater.kwh, coverage: s.coverage };
+    });
 }
 
 /** Above this the recirculation pump is running: its plug reads exactly 0 W when switched off (11 Dec 2026). */

@@ -7,7 +7,7 @@ import { silentLogger, type Logger } from '../../src/log.ts';
 import { openDb, type Db } from '../../src/store/db.ts';
 import type { PlugConfig, PlugReading } from '../../src/tuya/plug.ts';
 import { DHW_DEVICE, PlugReader, plugRows, runPlugRetention, storePlugReading } from '../../src/tuya/reader.ts';
-import { quarterAverages, runsAbove, summarizeDhw, type PlugRow } from '../../src/tuya/summary.ts';
+import { dhwDays, quarterAverages, runsAbove, summarizeDhw, type PlugRow } from '../../src/tuya/summary.ts';
 
 const T0 = 1_796_987_700; // a quarter start (1 996 653 × 900)
 const close = (actual: number | null | undefined, expected: number, eps = 1e-9) =>
@@ -49,6 +49,10 @@ describe('water heater figures', () => {
     // 3 min at 2000 W with the compressor at 500 W → heater 1500 W; 2 min at 1500 W after it, compressor 500 W → 1000 W.
     close(s.heater.kwh, (3 * 1500 + 2 * 1000) / 60 / 1000);
     assert.equal(s.cycles.count, 1, 'compressor and heater are one running stretch');
+    // Each run with its own energy.
+    assert.deepEqual(s.heater.runs.map((h) => [h.start - T0, h.end - T0]), [[120, 300], [360, 480]]);
+    close(s.heater.runs[0]!.kwh, (3 * 1500) / 60 / 1000);
+    close(s.heater.runs[1]!.kwh, (2 * 1000) / 60 / 1000);
   });
 
   it('keeps the compressor share for the whole of a long heater run', () => {
@@ -190,5 +194,19 @@ describe('PlugReader', () => {
     assert.equal(runPlugRetention(db, T0, 395), 1);
     assert.equal(plugRows(db, DHW_DEVICE, 0, T0 + 1).length, 1);
     void silentLogger;
+  });
+});
+
+describe('water heater day by day', () => {
+  it('sums each day inside the span, the first and last only in part', () => {
+    // 500 W from T0 for 3 hours; days start at T0 - 3600, T0 + 3600 and T0 + 7200 (made-up midnights).
+    const rows = minutes(T0, Array(180).fill(500));
+    const days = dhwDays(rows, [T0 - 3600, T0 + 3600, T0 + 7200], T0 + 1800, T0 + 3 * 3600);
+    assert.deepEqual(days.map((d) => d.ts), [T0 - 3600, T0 + 3600, T0 + 7200]);
+    close(days[0]!.kwh, 0.25, 1e-6); // T0 + 30 min to T0 + 1 h
+    close(days[1]!.kwh, 0.5, 1e-6);
+    close(days[2]!.kwh, 0.5, 1e-6);
+    assert.equal(days[0]!.heaterKwh, 0);
+    assert.deepEqual(dhwDays(rows, [T0 - 3600, T0 + 3600], T0 + 7200, T0 + 9000).map((d) => d.ts), [T0 + 3600]);
   });
 });

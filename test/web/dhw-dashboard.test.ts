@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { withGaps } from '../../web/src/dhw.ts';
+import { longestRun, withGaps } from '../../web/src/dhw.ts';
 
 describe('dashboard: water heater', () => {
   it('breaks the line where readings are missing', () => {
@@ -13,5 +13,12 @@ describe('dashboard: water heater', () => {
   it('leaves a continuous series alone', () => {
     assert.deepEqual(withGaps([0, 60], [1, 2], 180), { ts: [0, 60], values: [1, 2] });
     assert.deepEqual(withGaps([], [], 180), { ts: [], values: [] });
+  });
+});
+
+describe('recirculation runs', () => {
+  it('finds the longest run', () => {
+    assert.equal(longestRun([{ start: 0, end: 300 }, { start: 1000, end: 2500 }, { start: 3000, end: 3100 }]), 1500);
+    assert.equal(longestRun([]), 0);
   });
 });
