@@ -75,7 +75,7 @@
       inset: auto 0 0 0;
       z-index: 30;
       margin: 0;
-      padding: 0 0 env(safe-area-inset-bottom);
+      padding: 0;
       display: grid;
       grid-template-columns: repeat(5, 1fr);
       gap: 0;
@@ -86,8 +86,8 @@
 
     a {
       flex-direction: column;
-      gap: 2px;
-      padding: 8px 2px 6px;
+      gap: 1px;
+      padding: 6px 2px 4px;
       margin: 0;
       border-bottom: 0;
       border-top: 2px solid transparent;
@@ -102,8 +102,8 @@
     }
 
     svg {
-      width: 22px;
-      height: 22px;
+      width: 20px;
+      height: 20px;
     }
 
     .long {
@@ -116,7 +116,7 @@
 
     /* Room for the bar under the last section. */
     :global(body) {
-      padding-bottom: calc(64px + env(safe-area-inset-bottom));
+      padding-bottom: 56px;
     }
   }
 </style>
