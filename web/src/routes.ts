@@ -29,3 +29,16 @@ export function routeOf(hash: string): RouteInfo {
   const first = `#/${path.split('/').filter(Boolean)[0] ?? ''}`;
   return ROUTES.find((r) => r.hash === first) ?? ROUTES[0]!;
 }
+
+/** What makes a finger's move a swipe between sections: long enough, mostly sideways, quick. */
+export const SWIPE = { minPx: 70, sidewaysRatio: 2, maxMs: 800 } as const;
+
+/**
+ * The section a swipe leads to: the next one in the bar when the finger moves left, the previous one
+ * when it moves right; null for anything that is not a swipe, or past the first or last section.
+ */
+export function swipeTarget(current: Route, dx: number, dy: number, ms: number): RouteInfo | null {
+  if (Math.abs(dx) < SWIPE.minPx || Math.abs(dx) < SWIPE.sidewaysRatio * Math.abs(dy) || ms > SWIPE.maxMs) return null;
+  const i = ROUTES.findIndex((r) => r.id === current);
+  return ROUTES[i + (dx < 0 ? 1 : -1)] ?? null;
+}
