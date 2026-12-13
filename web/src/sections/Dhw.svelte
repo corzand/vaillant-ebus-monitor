@@ -4,7 +4,7 @@
   import TimeChart from '../components/TimeChart.svelte';
   import { alignBars, comparison, type Comparison } from '../compare';
   import { euro } from '../cost';
-  import { longestRun, RECIRC_LONG_SEC, withGaps, type DhwAnswer } from '../dhw';
+  import { averageRun, longestRun, RECIRC_LONG_SEC, withGaps, type DhwAnswer } from '../dhw';
   import { barSpan, type Part } from '../energy-view';
   import { cycleSpan } from '../heating-view';
   import type { Span } from '../period';
@@ -129,6 +129,11 @@
   );
   const heaterRuns = $derived([...(s?.heater.runs ?? [])].reverse());
   const longest = $derived(longestRun(runs));
+  /** Recirculation runs, newest first; the first ones only until asked (a day has many). */
+  const RECIRC_FIRST = 10;
+  let allRecirc = $state(false);
+  const recircRuns = $derived([...runs].reverse());
+  const recircShown = $derived(allRecirc ? recircRuns : recircRuns.slice(0, RECIRC_FIRST));
   const notes = $derived.by(() => {
     if (!dhw || !s) return [];
     const out: string[] = [];
@@ -179,7 +184,12 @@
           value={`${r.starts} ${r.starts === 1 ? 'avvio' : 'avvii'}`}
           sub={r.starts === 0
             ? 'nessun avvio nel periodo'
-            : [`${duration(r.sec)} in tutto`, r.kwh < 0.1 ? `≈ ${fmt(r.kwh * 1000, 0)} Wh` : `≈ ${fmt(r.kwh, 2)} kWh`, ...(longest > RECIRC_LONG_SEC ? [`⚠ il più lungo ${duration(longest)}`] : [])].join(' · ')}
+            : [
+                `${duration(r.sec)} in tutto`,
+                `durata media ${duration(averageRun(r.runs))}`,
+                `${longest > RECIRC_LONG_SEC ? '⚠ ' : ''}la più lunga ${duration(longest)}`,
+                r.kwh < 0.1 ? `≈ ${fmt(r.kwh * 1000, 0)} Wh` : `≈ ${fmt(r.kwh, 2)} kWh`,
+              ].join(' · ')}
           tone={longest > RECIRC_LONG_SEC ? 'warn' : undefined}
         />
       {/if}
@@ -253,11 +263,60 @@
       <p class="hint">Tocca un'accensione per vederla nel grafico. I kWh sono quelli della sola resistenza, senza il compressore.</p>
     {/if}
   </section>
+
+  {#if dhw.recirc}
+    <section aria-labelledby="recirc-title">
+      <h2 id="recirc-title">Accensioni del ricircolo</h2>
+      {#if recircRuns.length === 0}
+        <p class="hint">Nessuna accensione nel periodo.</p>
+      {:else}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Inizio</th><th>Durata</th></tr>
+            </thead>
+            <tbody>
+              {#each recircShown as run (run.start)}
+                {@const long = run.end - run.start > RECIRC_LONG_SEC}
+                <tr class:long>
+                  <td><button type="button" class="open" onclick={() => setPeriod(cycleSpan(run.start, run.end))}>{dateTime.format(new Date(run.start * 1000))}</button></td>
+                  <td>{long ? '⚠ ' : ''}{duration(run.end - run.start)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        {#if !allRecirc && recircRuns.length > RECIRC_FIRST}
+          <button type="button" class="more" onclick={() => (allRecirc = true)}>Mostra tutte ({recircRuns.length})</button>
+        {/if}
+        <p class="hint">Oltre i {fmt(RECIRC_LONG_SEC / 60, 0)} minuti un'accensione è segnata con ⚠. Toccane una per vederla nel grafico.</p>
+      {/if}
+    </section>
+  {/if}
 {:else}
   <p class="empty-note">Caricamento…</p>
 {/if}
 
 <style>
+  .long td,
+  .long .open {
+    color: var(--warn);
+    font-weight: 600;
+  }
+
+  .more {
+    margin-top: 8px;
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--accent);
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+
   .open {
     font: inherit;
     color: var(--accent);
