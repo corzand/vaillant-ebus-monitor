@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { chargingConfig, loadConfig } from '../src/config.ts';
+import { chargingConfig, gridCorrection, loadConfig } from '../src/config.ts';
 
 describe('car charging settings', () => {
   it('is off without EV_CARS', () => {
@@ -42,5 +42,32 @@ describe('car charging settings', () => {
     assert.throws(() => chargingConfig({ EV_CARS: 'A:2.4', EV_BANDS_WEEKDAY: '06:00-09:00' }), /go together/);
     assert.throws(() => chargingConfig({ EV_CARS: 'A:2.4', EV_BANDS_WEEKDAY: '9-6', EV_BANDS_WEEKEND: '07:00-09:00', EV_BANDS_UNTIL: '2026-04-15' }), /EV_BANDS_WEEKDAY/);
     assert.throws(() => chargingConfig({ EV_CARS: 'A:2.4', EV_BANDS_WEEKDAY: '06:00-09:00', EV_BANDS_WEEKEND: '07:00-09:00', EV_BANDS_UNTIL: '15/04/2026' }), /EV_BANDS_UNTIL/);
+  });
+});
+
+describe('grid meter correction settings', () => {
+  it('is off without SOLAREDGE_GRID_SCALE', () => {
+    assert.equal(gridCorrection({}), undefined);
+  });
+
+  it('reads the scale, the offset and the end date', () => {
+    assert.deepEqual(gridCorrection({ SOLAREDGE_GRID_SCALE: '0.70' }), { scale: 0.7, offsetWh: 0 });
+    assert.deepEqual(gridCorrection({ SOLAREDGE_GRID_SCALE: '0.70', SOLAREDGE_GRID_OFFSET_WH: '6', SOLAREDGE_GRID_CORRECTION_UNTIL: '2027-01-15' }), {
+      scale: 0.7,
+      offsetWh: 6,
+      until: Date.parse('2027-01-15T00:00:00+01:00') / 1000,
+    });
+  });
+
+  it('travels with the SolarEdge settings', () => {
+    const c = loadConfig({ SOLAREDGE_CLIENT_ID: 'a', SOLAREDGE_CLIENT_SECRET: 'b', SOLAREDGE_SITE_ID: '1', SOLAREDGE_GRID_SCALE: '0.7' });
+    assert.deepEqual(c.solarEdge?.gridCorrection, { scale: 0.7, offsetWh: 0 });
+  });
+
+  it('refuses settings it cannot read', () => {
+    assert.throws(() => gridCorrection({ SOLAREDGE_GRID_SCALE: '0' }), /between 0 and 2/);
+    assert.throws(() => gridCorrection({ SOLAREDGE_GRID_SCALE: '0.7', SOLAREDGE_GRID_OFFSET_WH: '-1' }), /negative/);
+    assert.throws(() => gridCorrection({ SOLAREDGE_GRID_OFFSET_WH: '6' }), /need SOLAREDGE_GRID_SCALE/);
+    assert.throws(() => gridCorrection({ SOLAREDGE_GRID_SCALE: '0.7', SOLAREDGE_GRID_CORRECTION_UNTIL: 'gennaio' }), /YYYY-MM-DD/);
   });
 });

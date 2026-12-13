@@ -116,7 +116,7 @@ export function createWebServer(deps: WebDeps): Server {
     'GET /api/solar': (_req, url) => {
       const solar = requireSolar(deps);
       const { from, to } = span(url, 24 * 3600);
-      return { status: solar.status(nowSec()), cars: deps.cars ?? [], rows: solarRows(deps.db, from, to) };
+      return { status: solar.status(nowSec()), cars: deps.cars ?? [], rows: solarRows(deps.db, from, to, solar.gridCorrection) };
     },
     // Water heater (aroSTOR) from its plug: totals of the period and power, per minute up to two days, per quarter beyond.
     'GET /api/dhw': (_req, url) => {

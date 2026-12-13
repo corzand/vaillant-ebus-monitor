@@ -527,7 +527,15 @@ async function loadCharts(span: Span): Promise<void> {
 
 /** `GET /api/solar` (src/solaredge/sync.ts): quarters in Wh, battery state 0–1. */
 interface SolarAnswer {
-  status: { authorized: boolean; lastUpdate: number | null; lastError: string | null; callsThisMonth: number; monthlyCalls: number };
+  status: {
+    authorized: boolean;
+    lastUpdate: number | null;
+    lastError: string | null;
+    callsThisMonth: number;
+    monthlyCalls: number;
+    /** The grid meter's correction (SOLAREDGE_GRID_*): import and export in `rows` are already corrected. */
+    gridCorrection: { scale: number; offsetWh: number; until?: number } | null;
+  };
   /** Cars whose charging is recognised, in their order (EV_CARS); empty = none. */
   cars: string[];
   rows: SolarRow[];
@@ -673,6 +681,12 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
       t.complete === 0
         ? 'Nessun dato del fotovoltaico nel periodo. '
         : `Bilancio completo per il ${fmt(Math.min(1, t.complete / expected) * 100, 0)}% del periodo: i totali sono parziali. `,
+    );
+  }
+  if (st.gridCorrection) {
+    const until = st.gridCorrection.until;
+    parts.push(
+      `Prelievo e immissione sono corretti: il contatore di rete di SolarEdge segna il ${fmt(st.gridCorrection.scale * 100, 0)}% dell'energia reale (verificato sul contatore del distributore)${until ? `, fino al ${dateTime.format(new Date(until * 1000))}` : ''}. `,
     );
   }
   if (cars.length > 0) {

@@ -12,6 +12,7 @@ import { detectCharging, QUARTER, type Certainty, type ChargingConfig, type Hous
 import type { UnixSeconds } from '../analytics/types.ts';
 import { transaction, type Db } from '../store/db.ts';
 import { DHW_DEVICE } from '../tuya/reader.ts';
+import { correctGridWh, type GridCorrection } from './grid.ts';
 
 /** Bump when the recognition changes: the history is then recognised again at the next update. */
 export const CHARGING_RULES_VERSION = 1;
@@ -59,14 +60,19 @@ function hasColumn(db: Db, table: string, column: string): boolean {
  * The heat pump's minute readings are averaged on the quarter (its hourly average once the minutes
  * have been deleted); the water heater's plug likewise.
  */
-export function houseQuarters(db: Db, from: UnixSeconds, to: UnixSeconds): HouseQuarter[] {
-  const solar = db
-    .prepare(
-      `SELECT ts, pv_wh + import_wh + discharge_wh - export_wh - charge_wh AS wh FROM solar
-       WHERE ts >= ? AND ts < ? AND pv_wh IS NOT NULL AND import_wh IS NOT NULL AND export_wh IS NOT NULL
-         AND charge_wh IS NOT NULL AND discharge_wh IS NOT NULL ORDER BY ts`,
-    )
-    .all(from, to) as { ts: number; wh: number }[];
+export function houseQuarters(db: Db, from: UnixSeconds, to: UnixSeconds, correction?: GridCorrection): HouseQuarter[] {
+  const solar = (
+    db
+      .prepare(
+        `SELECT ts, pv_wh, import_wh, export_wh, charge_wh, discharge_wh FROM solar
+         WHERE ts >= ? AND ts < ? AND pv_wh IS NOT NULL AND import_wh IS NOT NULL AND export_wh IS NOT NULL
+           AND charge_wh IS NOT NULL AND discharge_wh IS NOT NULL ORDER BY ts`,
+      )
+      .all(from, to) as { ts: number; pv_wh: number; import_wh: number; export_wh: number; charge_wh: number; discharge_wh: number }[]
+  ).map((r) => ({
+    ts: r.ts,
+    wh: r.pv_wh + correctGridWh(r.import_wh, r.ts, correction)! + r.discharge_wh - correctGridWh(r.export_wh, r.ts, correction)! - r.charge_wh,
+  }));
   if (solar.length === 0) return [];
   const heatPump = hasColumn(db, 'process', 'electricPower')
     ? quarterAverages(db, `SELECT (ts / ${QUARTER}) * ${QUARTER} AS q, AVG("electricPower") AS v FROM process WHERE ts >= ? AND ts < ? AND "electricPower" IS NOT NULL GROUP BY q`, [from, to])
@@ -86,21 +92,23 @@ export function houseQuarters(db: Db, from: UnixSeconds, to: UnixSeconds): House
 export class ChargingTagger {
   private readonly db: Db;
   private readonly config: ChargingConfig;
+  private readonly correction: GridCorrection | undefined;
 
-  constructor(db: Db, config: ChargingConfig) {
+  constructor(db: Db, config: ChargingConfig, correction?: GridCorrection) {
     this.db = db;
     this.config = config;
+    this.correction = correction;
   }
 
   /** Recognises again the last days, or the whole history when needed. null without photovoltaic quarters. */
   update(): ChargingUpdate | null {
     const range = this.db.prepare('SELECT MIN(ts) AS first, MAX(ts) AS last FROM solar').get() as { first: number | null; last: number | null };
     if (range.first === null || range.last === null) return null;
-    const fingerprint = JSON.stringify({ v: CHARGING_RULES_VERSION, cars: this.config.cars, bands: this.config.bands ?? null });
+    const fingerprint = JSON.stringify({ v: CHARGING_RULES_VERSION, cars: this.config.cars, bands: this.config.bands ?? null, grid: this.correction ?? null });
     const full = this.meta(META_FINGERPRINT) !== fingerprint || Number(this.meta(META_FIRST) ?? Infinity) > range.first;
     // the first quarter is remembered too: older quarters (a backfill) mean recognising everything again
     const from = full ? range.first : range.last - RECENT_SEC;
-    const sessions = detectCharging(houseQuarters(this.db, from - CONTEXT_SEC, range.last + QUARTER), this.config);
+    const sessions = detectCharging(houseQuarters(this.db, from - CONTEXT_SEC, range.last + QUARTER, this.correction), this.config);
     const rows: ChargingRow[] = sessions.flatMap((s) =>
       s.quarters.filter((q) => q.ts >= from).map((q) => ({ ts: q.ts, session: s.start, car: s.car, certainty: s.certainty, wh: (q.kw * 1000) / 4 })),
     );
