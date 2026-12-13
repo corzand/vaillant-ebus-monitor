@@ -1,0 +1,19 @@
+{
+  "name": "pdc-monitor-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dashboard of pdc-monitor: Svelte 5 built by esbuild into dist/ (served by the app)",
+  "type": "module",
+  "scripts": {
+    "build": "node build.ts",
+    "check": "svelte-check --tsconfig ./tsconfig.json --threshold error"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "esbuild-svelte": "^0.9.5",
+    "svelte": "^5.61.0",
+    "svelte-check": "^4.8.0",
+    "typescript": "^6.0.3",
+    "uplot": "^1.6.32"
+  }
+}

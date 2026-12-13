@@ -41,7 +41,7 @@ Il codice sta quasi tutto in `web/src/main.ts`, circa 1 200 righe che costruisco
   - `#/` Panoramica;
   - `#/energia`, `#/riscaldamento`, `#/acqua-calda`, `#/eventi`;
   - approfondimenti come `#/energia/ricariche`, `#/energia/offerte` e `#/riscaldamento/cicli`.
-- **Periodo e confronto nell'indirizzo**: `?range=7` oppure `?from=…&to=…` come oggi, più `&cmp=prev` o `&cmp=year`.
+- **Periodo e confronto nell'indirizzo**: `?range=7` oppure `?from=…&to=…` come oggi, più `&cmp=prev` o `&cmp=year`. Stanno prima del cancelletto e la sezione dopo, per esempio `/?range=7#/energia`: i vecchi segnalibri `?range=` funzionano ancora e cambiare sezione non tocca il periodo.
 - **Layout**:
   - in alto il titolo e lo stato;
   - sul PC le sezioni sono schede in alto; sul telefono, sotto i 640 px, una barra fissa in basso con cinque icone ed etichette;
@@ -142,7 +142,8 @@ Non ha barra del periodo. Dall'alto in basso:
 
 ### Tecnologia
 
-- **Svelte 5**, compilato da esbuild con il suo plugin. I tipi li controlla `svelte-check`, incluso in `npm run typecheck`. Se il plugin non funziona con la versione di esbuild, si usa la compilazione di Svelte con un piccolo script.
+- **Svelte 5**, compilato da esbuild con il suo plugin (`web/build.ts`). I tipi li controlla `svelte-check`, incluso in `npm run typecheck`.
+- **La dashboard è un pacchetto npm a sé** (`web/package.json`), con TypeScript 6. `svelte-check` non funziona con TypeScript 7.0, che il server usa, perché il 7.0 non ha più l'API JavaScript del compilatore. Comandi: `npm ci --prefix web` una volta, poi `npm run build:web` e `npm run typecheck` dal progetto principale.
 - **Calcoli in TypeScript puro** (periodi, confronti, somme, divisione fra componenti), con test `node --test`. I componenti si limitano a mostrare i dati.
 - **uPlot** resta, avvolto in un componente. L'approfondimento si fa toccando, non trascinando.
 
@@ -187,3 +188,6 @@ Non ha barra del periodo. Dall'alto in basso:
 | 10 | Confronti con due chiamate alla stessa API | API dedicate | nessun lavoro lato server; la cache c'è già |
 | 11 | Sette passi, il primo solo strutturale | rifacimento in un colpo | regressioni isolate, dashboard sempre usabile |
 | 12 | Firma energetica e sovrapposizioni rinviate | farle subito | non servono finché le basi non ci sono |
+| 13 | Dashboard come pacchetto npm a sé, con TypeScript 6 (passo 1) | TypeScript 7.1 ancora in release candidate in tutto il progetto; niente `svelte-check` | `svelte-check` richiede l'API JavaScript che TypeScript 7.0 non ha; il server resta su TypeScript 7 |
+| 14 | Periodo nella query prima del cancelletto, sezione dopo (`/?range=7#/energia`) (passo 1) | tutto dopo il cancelletto | i segnalibri di prima funzionano ancora; cambiare sezione non tocca il periodo |
+| 15 | Passo 1: struttura Svelte che ospita il codice di prima, diviso in un modulo per sezione | riscrivere subito tutto in Svelte | spostamento a contenuti invariati, con meno rischio di regressioni; ogni passo successivo sostituisce un modulo con componenti |
