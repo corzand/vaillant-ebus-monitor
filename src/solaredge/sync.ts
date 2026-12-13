@@ -15,6 +15,7 @@ import {
   type TokenFile,
   type Tokens,
 } from './client.ts';
+import { correctGridWh, type GridCorrection } from './grid.ts';
 
 export interface SolarEdgeConfig extends OAuthClient {
   siteId: string;
@@ -22,6 +23,8 @@ export interface SolarEdgeConfig extends OAuthClient {
   intervalSec: number;
   /** API calls allowed in a calendar month (the free developer plan has 2000 credits). */
   monthlyCalls: number;
+  /** The grid meter reads wrong: its import and export are corrected when used (src/solaredge/grid.ts). */
+  gridCorrection?: GridCorrection;
 }
 
 export interface SolarSyncDeps {
@@ -106,7 +109,13 @@ export class SolarSync {
       lastError: this.lastError,
       callsThisMonth: solarCallsThisMonth(this.d.db, now),
       monthlyCalls: this.d.config.monthlyCalls,
+      gridCorrection: this.d.config.gridCorrection ?? null,
     };
+  }
+
+  /** The grid meter's correction, if any. */
+  get gridCorrection(): GridCorrection | undefined {
+    return this.d.config.gridCorrection;
   }
 
   /** One update if it is due. `force` skips the interval (not the budget): used right after authorizing. */
@@ -239,13 +248,16 @@ export function storeQuarters(db: Db, quarters: readonly SolarQuarter[]): void {
 }
 
 export interface SolarRow extends SolarQuarter {
-  /** House consumption: production + import + discharge − export − charge. null when a term is missing. */
+  /**
+   * House consumption: production + import + discharge − export − charge. null when a term is missing.
+   * With a grid correction, import and export (and so this) are the corrected values.
+   */
   loadWh: number | null;
   /** Car charging recognised in the quarter (src/solaredge/charging.ts); null = none. */
   ev: { car: string; certainty: string; session: UnixSeconds; wh: number } | null;
 }
 
-export function solarRows(db: Db, from: UnixSeconds, to: UnixSeconds): SolarRow[] {
+export function solarRows(db: Db, from: UnixSeconds, to: UnixSeconds, correction?: GridCorrection): SolarRow[] {
   const rows = db
     .prepare(
       `SELECT s.ts, pv_wh, import_wh, export_wh, charge_wh, discharge_wh, battery_wh, battery_soe, e.car, e.certainty, e.session, e.wh
@@ -254,11 +266,12 @@ export function solarRows(db: Db, from: UnixSeconds, to: UnixSeconds): SolarRow[
     .all(from, to) as Record<string, number | string | null>[];
   return rows.map((r) => {
     const n = (key: string) => (r[key] as number | null) ?? null;
+    const ts = r['ts'] as number;
     const q: SolarQuarter = {
-      ts: r['ts'] as number,
+      ts,
       pvWh: n('pv_wh'),
-      importWh: n('import_wh'),
-      exportWh: n('export_wh'),
+      importWh: correctGridWh(n('import_wh'), ts, correction),
+      exportWh: correctGridWh(n('export_wh'), ts, correction),
       chargeWh: n('charge_wh'),
       dischargeWh: n('discharge_wh'),
       batteryWh: n('battery_wh'),

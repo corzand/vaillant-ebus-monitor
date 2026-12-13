@@ -47,7 +47,7 @@ const heartbeat = new Heartbeat(
 const solar = config.solarEdge
   ? new SolarSync({ db, tokens: new TokenFile(config.solarEdge.tokenFile), notifier, log, config: config.solarEdge })
   : undefined;
-const charging = solar && config.charging ? new ChargingTagger(db, config.charging) : undefined;
+const charging = solar && config.charging ? new ChargingTagger(db, config.charging, config.solarEdge?.gridCorrection) : undefined;
 const plugs = {
   ...(config.plugs.dhw ? { dhw: new PlugReader(db, DHW_DEVICE, config.plugs.dhw, log) } : {}),
   ...(config.plugs.recirc ? { recirc: new PlugReader(db, RECIRC_DEVICE, config.plugs.recirc, log) } : {}),

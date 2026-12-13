@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import type { ChargingConfig } from './analytics/ev-charging.ts';
 import { HOME_TIME_ZONE, localToUtc } from './analytics/time.ts';
 import type { MailConfig } from './notify/notifier.ts';
+import type { GridCorrection } from './solaredge/grid.ts';
 import type { SolarEdgeConfig } from './solaredge/sync.ts';
 import type { PlugConfig } from './tuya/plug.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
@@ -170,8 +171,30 @@ function solarEdgeConfig(env: NodeJS.ProcessEnv): Config['solarEdge'] {
     siteId,
     intervalSec: int(env, 'SOLAREDGE_INTERVAL_MIN', 120) * 60,
     monthlyCalls: int(env, 'SOLAREDGE_MONTHLY_CALLS', 1800),
+    ...optional('gridCorrection', gridCorrection(env)),
     tokenFile: env['SOLAREDGE_TOKEN_FILE'] || join(dirname(env['DB_PATH'] ?? './data/pdc-monitor.db'), 'solaredge-token.json'),
   };
+}
+
+/**
+ * SOLAREDGE_GRID_SCALE (and SOLAREDGE_GRID_OFFSET_WH, SOLAREDGE_GRID_CORRECTION_UNTIL): the grid
+ * meter reads `scale` times the real import and export plus `offset` Wh per quarter, until a local date.
+ */
+export function gridCorrection(env: NodeJS.ProcessEnv): GridCorrection | undefined {
+  const raw = env['SOLAREDGE_GRID_SCALE'];
+  if (!raw) {
+    if (env['SOLAREDGE_GRID_OFFSET_WH'] || env['SOLAREDGE_GRID_CORRECTION_UNTIL']) throw new Error('SOLAREDGE_GRID_OFFSET_WH and SOLAREDGE_GRID_CORRECTION_UNTIL need SOLAREDGE_GRID_SCALE');
+    return undefined;
+  }
+  const scale = float(env, 'SOLAREDGE_GRID_SCALE', 1);
+  if (!(scale > 0 && scale <= 2)) throw new Error(`SOLAREDGE_GRID_SCALE must be between 0 and 2, got "${raw}"`);
+  const offsetWh = float(env, 'SOLAREDGE_GRID_OFFSET_WH', 0);
+  if (offsetWh < 0) throw new Error('SOLAREDGE_GRID_OFFSET_WH cannot be negative');
+  const until = env['SOLAREDGE_GRID_CORRECTION_UNTIL'];
+  if (!until) return { scale, offsetWh };
+  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until);
+  if (!date) throw new Error(`SOLAREDGE_GRID_CORRECTION_UNTIL: expected YYYY-MM-DD, got "${until}"`);
+  return { scale, offsetWh, until: localToUtc(Number(date[1]), Number(date[2]), Number(date[3]), 0, HOME_TIME_ZONE) };
 }
 
 function remoteAuth(env: NodeJS.ProcessEnv): Config['remoteAuth'] {
