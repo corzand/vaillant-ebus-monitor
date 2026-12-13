@@ -133,6 +133,19 @@ export interface ScanDeps {
   fetchFn?: typeof fetch;
 }
 
+const META_LAST_SCAN = 'offers_last_scan';
+
+/** Keeps the latest scan, for the dashboard. */
+export function storeScan(db: Db, result: ScanResult, at: UnixSeconds): void {
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(META_LAST_SCAN, JSON.stringify({ at, result }));
+}
+
+/** The latest scan, or null when none has run yet. */
+export function lastScan(db: Db): { at: UnixSeconds; result: ScanResult } | null {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(META_LAST_SCAN) as { value: string } | undefined;
+  return row ? (JSON.parse(row.value) as { at: UnixSeconds; result: ScanResult }) : null;
+}
+
 /** The weekly scan: the household's last year, today's files of the portal, the ranking. */
 export async function scanOffers(deps: ScanDeps, now: UnixSeconds): Promise<ScanResult> {
   const profile = consumptionProfile(deps.db, now, deps.gridCorrection);

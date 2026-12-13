@@ -1,36 +1,68 @@
-import { BANDS, billSections, euro, monthName, splitCost, type PeriodCost } from '../cost';
-import type { DhwAnswer } from '../dhw';
+import { BANDS, billSections, euro, monthName, type PeriodCost } from '../cost';
 import type { Span } from '../period';
-import { bucketSeconds, heatPumpQuarters, houseStack, plugQuarters, QUARTER, quarterKw, solarTotals, type SolarRow } from '../solar';
 import { drawChart } from '../lib/charts';
 import { $, api, card, clock, dateTime, el, fmt, nowSec, withUnit } from '../lib/dom';
 import { shown } from '../lib/state';
-import type { Series, StoredEvent } from '../lib/types';
-import { loadDhw } from './dhw-view';
+import type { StoredEvent } from '../lib/types';
 
 /**
- * Energia e spesa: the house and its parts, the photovoltaic system and the batteries, the cost. The
- * split of the house needs the heat pump's power (bus) and the water heater's (plug).
+ * Energia e spesa: the house and its parts, the photovoltaic system and the batteries, the cost, as
+ * the server sums them (GET /api/energy).
  */
 
 
-/** `GET /api/solar` (src/solaredge/sync.ts): quarters in Wh, battery state 0–1. */
-export interface SolarAnswer {
+/** Energy (kWh) or cost (euro) of each part of the house (src/analytics/house.ts). */
+interface Parts {
+  heating: number;
+  hotWater: number;
+  cars: Record<string, number>;
+  rest: number;
+}
+
+/** `GET /api/energy` (src/web/energy.ts): the house in bars and its totals, summed by the server. */
+export interface EnergyAnswer {
   status: {
     authorized: boolean;
     lastUpdate: number | null;
     lastError: string | null;
     callsThisMonth: number;
     monthlyCalls: number;
-    /** The grid meter's correction (SOLAREDGE_GRID_*): import and export in `rows` are already corrected. */
+    /** The grid meter's correction (SOLAREDGE_GRID_*): import and export are already corrected. */
     gridCorrection: { scale: number; offsetWh: number; until?: number } | null;
   };
   /** Cars whose charging is recognised, in their order (EV_CARS); empty = none. */
   cars: string[];
-  rows: SolarRow[];
-  /** The period's electricity bill when the server has a tariff (TARIFF_*); null or missing = none. */
-  cost?: PeriodCost | null;
+  bucket: 'quarter' | 'hour' | 'day' | 'month';
+  /** The water heater's plug is read. */
+  waterHeater: boolean;
+  bars: {
+    ts: number;
+    quarters: number;
+    pvQuarters: number;
+    houseKwh: number;
+    pvKwh: number;
+    soe: number | null;
+    kwh: Parts;
+  }[];
+  totals: {
+    complete: number;
+    houseKwh: number;
+    pvKwh: number;
+    importKwh: number;
+    exportKwh: number;
+    chargeKwh: number;
+    dischargeKwh: number;
+    heatPump: { kwh: number; houseKwh: number } | null;
+    waterHeater: { kwh: number; houseKwh: number; quarters: number } | null;
+    cars: Record<string, { kwh: number; sessions: number; uncertainKwh: number }>;
+    lastSoe: number | null;
+    eur: Parts | null;
+  };
+  /** The period's electricity bill when the server has a tariff (TARIFF_*); null = none. */
+  cost: PeriodCost | null;
 }
+
+const QUARTER = 900;
 
 /** Colours of the cars' bars, in the order of EV_CARS. */
 export const CAR_COLORS = ['--ev1', '--ev2', '--ev3'];
@@ -38,43 +70,40 @@ export const CAR_COLORS = ['--ev1', '--ev2', '--ev3'];
 /** Containers of the charts of the section, to remove them when it leaves the screen. */
 export const ENERGY_CHARTS = ['chart-solar', 'chart-battery'];
 
+const BUCKET_NAMES: Record<EnergyAnswer['bucket'], string> = { quarter: "per quarto d'ora", hour: 'oraria', day: 'giornaliera', month: 'mensile' };
+
 /** null when the server does not read a photovoltaic system (404): the section stays hidden. */
-export async function loadSolar(span: Span): Promise<SolarAnswer | null> {
-  const response = await fetch(`/api/solar?from=${span.from}&to=${span.to}`);
+async function loadEnergyAnswer(span: Span): Promise<EnergyAnswer | null> {
+  const response = await fetch(`/api/energy?from=${span.from}&to=${span.to}`);
   if (response.status === 404) return null;
-  const body = (await response.json()) as SolarAnswer & { error?: string };
+  const body = (await response.json()) as EnergyAnswer & { error?: string };
   if (!response.ok) throw new Error(body.error ?? response.statusText);
   return body;
 }
 
-
-export function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredEvent[], span: Span, dhw: DhwAnswer | null): void {
+export function renderSolar(solar: EnergyAnswer | null, changes: StoredEvent[], span: Span): void {
   const section = $('solar-section');
   section.hidden = solar === null;
   $('cost-section').hidden = !solar?.cost;
   if (solar === null) return;
 
-  const rows = solar.rows;
-  const quarters = rows.map((r) => r.ts);
-  const hp = heatPumpQuarters({ ts: series.ts, values: series.values['electricPower'] ?? [], resolution: series.resolution }, quarters);
-  const waterHeater = dhw ? plugQuarters(dhw.series, quarters) : null;
-  if (solar.cost) renderCost(solar.cost, rows, hp, waterHeater, solar.cars, span);
-  const chartSeries = (values: Record<string, (number | null)[]>): Series => ({ ts: quarters, values, resolution: 'raw' });
+  const waterHeater = solar.waterHeater;
+  const cars = solar.cars;
+  if (solar.cost) renderCost(solar.cost, solar.totals.eur, waterHeater, cars, span);
+  // Average power over each bar, from its energy and its quarters with a complete balance.
+  const bars = solar.bars.filter((b) => b.quarters > 0);
+  const kw = (kwh: number, quarters: number) => kwh / (quarters / 4);
+  const stack = {
+    ts: bars.map((b) => b.ts),
+    heating: bars.map((b) => kw(b.kwh.heating, b.quarters)),
+    hotWater: bars.map((b) => kw(b.kwh.hotWater, b.quarters)),
+    cars: Object.fromEntries(cars.map((name) => [name, bars.map((b) => kw(b.kwh.cars[name] ?? 0, b.quarters))])),
+    rest: bars.map((b) => kw(b.kwh.rest, b.quarters)),
+    pv: bars.map((b) => (b.pvQuarters > 0 ? kw(b.pvKwh, b.pvQuarters) : null)),
+  };
   // The house consumption as stacked bars: heating heat pump, hot-water heat pump, each car's
   // charging, rest of the house. Each bar is drawn from zero to its running total, the tallest
   // first, so each covers the one under it.
-  const bucket = bucketSeconds(Math.min(span.to, nowSec()) - span.from);
-  const cars = solar.cars;
-  const stack = houseStack(
-    quarters,
-    rows.map((r) => quarterKw(r.loadWh)),
-    hp,
-    waterHeater ?? [],
-    rows.map((r) => quarterKw(r.pvWh)),
-    bucket,
-    rows.map((r) => (r.ev ? { car: r.ev.car, kw: quarterKw(r.ev.wh)! } : null)),
-    cars,
-  );
   const sum = (...parts: number[][]) => stack.ts.map((_, i) => parts.reduce((a, p) => a + p[i]!, 0));
   // Running totals from the bottom: heating, hot water, then the cars in their order.
   const below: number[][] = [stack.heating, stack.hotWater];
@@ -85,7 +114,7 @@ export function renderSolar(solar: SolarAnswer | null, series: Series, changes: 
   if (cars.length > 0) {
     $('solar-parts').textContent = `Ogni barra è il consumo di tutta la casa, diviso in riscaldamento (aroTHERM), acqua calda (aroSTOR), ricariche delle auto (${cars.join(', ')}) e resto (elettrodomestici, luci).`;
   }
-  $('solar-chart-title').textContent = `Consumi e produzione, media ${bucket === QUARTER ? 'per quarto d\'ora' : bucket === 3600 ? 'oraria' : 'giornaliera'} (kW)`;
+  $('solar-chart-title').textContent = `Consumi e produzione, media ${BUCKET_NAMES[solar.bucket]} (kW)`;
   drawChart(
     'chart-solar',
     [
@@ -114,13 +143,13 @@ export function renderSolar(solar: SolarAnswer | null, series: Series, changes: 
   drawChart(
     'chart-battery',
     [{ key: 'soe', name: 'Batterie', color: '--battery', digits: 0 }],
-    chartSeries({ soe: rows.map((r) => (r.batterySoe === null ? null : r.batterySoe * 100)) }),
+    { ts: solar.bars.map((b) => b.ts), values: { soe: solar.bars.map((b) => (b.soe === null ? null : b.soe * 100)) }, resolution: 'raw' },
     changes,
     span,
     [0, 100],
   );
 
-  const t = solarTotals(rows, hp, waterHeater ?? []);
+  const t = { ...solar.totals, loadKwh: solar.totals.houseKwh };
   const pct = (part: number, whole: number) => (whole > 0 ? `${fmt((part / whole) * 100, 0)}%` : '—');
 
   const cards: HTMLElement[] = [];
@@ -203,7 +232,7 @@ export const dateOnly = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month
  * energy's cost split among heating, hot water, each car and the rest, the export's value, the latest
  * quarter, and the bill's sections.
  */
-export function renderCost(cost: PeriodCost, rows: SolarRow[], heatingKw: (number | null)[], hotWaterKw: (number | null)[] | null, cars: string[], span: Span): void {
+export function renderCost(cost: PeriodCost, split: Parts | null, waterHeater: boolean, cars: string[], span: Span): void {
   const cards: HTMLElement[] = [];
   const note: string[] = [];
   const share = (part: number) => (cost.variableEur > 0 ? `${fmt((part / cost.variableEur) * 100, 0)}% della spesa per l'energia` : undefined);
@@ -222,11 +251,12 @@ export function renderCost(cost: PeriodCost, rows: SolarRow[], heatingKw: (numbe
       ),
     );
     cards.push(card('Quote fisse e potenza', euro(cost.fixedEur, 2), `${euro(cost.rates.fixedEurPerDay, 2)} al giorno, qualunque sia il consumo`));
-    const split = splitCost(rows, heatingKw, hotWaterKw ?? [], cars);
-    cards.push(card('Riscaldamento (aroTHERM)', euro(split.heating, 2), share(split.heating)));
-    if (hotWaterKw) cards.push(card('Acqua calda (aroSTOR)', euro(split.hotWater, 2), share(split.hotWater)));
-    for (const name of cars) cards.push(card(`Ricariche ${name}`, euro(split.cars[name] ?? 0, 2), share(split.cars[name] ?? 0)));
-    cards.push(card('Resto della casa', euro(split.rest, 2), share(split.rest)));
+    if (split) {
+      cards.push(card('Riscaldamento (aroTHERM)', euro(split.heating, 2), share(split.heating)));
+      if (waterHeater) cards.push(card('Acqua calda (aroSTOR)', euro(split.hotWater, 2), share(split.hotWater)));
+      for (const name of cars) cards.push(card(`Ricariche ${name}`, euro(split.cars[name] ?? 0, 2), share(split.cars[name] ?? 0)));
+      cards.push(card('Resto della casa', euro(split.rest, 2), share(split.rest)));
+    }
     if (cost.exportEur !== null) {
       const rate = cost.rates.exportEurPerKwh;
       cards.push(
@@ -286,15 +316,13 @@ export function renderCost(cost: PeriodCost, rows: SolarRow[], heatingKw: (numbe
 /** Everything of the section for a span. */
 export async function loadEnergy(span: Span): Promise<void> {
   try {
-    const [series, changes, solar, dhw] = await Promise.all([
-      api<Series>(`/api/series?cols=electricPower&from=${span.from}&to=${span.to}`),
+    const [changes, solar] = await Promise.all([
       api<StoredEvent[]>(`/api/events?kinds=setting_change&from=${span.from}&to=${span.to}`),
-      loadSolar(span),
-      loadDhw(span),
+      loadEnergyAnswer(span),
     ]);
     if (span !== shown) return;
     if (solar === null) $('solar-missing').hidden = false;
-    renderSolar(solar, series, changes, span, dhw);
+    renderSolar(solar, changes, span);
   } catch (err) {
     if (span !== shown) return;
     for (const id of ENERGY_CHARTS) $(id).replaceChildren(el('p', `Errore: ${(err as Error).message}`, 'empty'));

@@ -12,6 +12,9 @@ import { buildToday } from '../report/today.ts';
 import { solarRows, type SolarSync } from '../solaredge/sync.ts';
 import type { TariffProvider } from '../tariff/arera.ts';
 import { periodCost } from '../tariff/tariff.ts';
+import type { Bucket } from '../analytics/house.ts';
+import { lastScan } from '../offers/scan.ts';
+import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
 import { DHW_DEVICE, plugRows, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
 import { quarterAverages, summarizeDhw, summarizeRecirc } from '../tuya/summary.ts';
 import type { Db } from '../store/db.ts';
@@ -128,6 +131,23 @@ export function createWebServer(deps: WebDeps): Server {
       const cost = { ...summary, regulatedUntil: deps.tariff.regulatedUntil() };
       return { status: solar.status(nowSec()), cars: deps.cars ?? [], rows: rows.map((r, i) => ({ ...r, costEur: perQuarter[i] })), cost };
     },
+    // The house split into its parts, summed into bars (quarter, hour, day or month by the span unless
+    // `bucket` says), with totals and the bill: what the "Energia e spesa" section draws.
+    'GET /api/energy': (_req, url) => {
+      const solar = requireSolar(deps);
+      const { from, to } = span(url, 24 * 3600);
+      const bucket = url.searchParams.get('bucket');
+      if (bucket !== null && !BUCKETS.includes(bucket as Bucket)) throw new HttpError(400, 'Parametro bucket non valido');
+      return { status: solar.status(nowSec()), cars: deps.cars ?? [], ...energyAnswer(energyDeps(deps, solar), from, to, nowSec(), deps.cars ?? [], (bucket as Bucket | null) ?? undefined) };
+    },
+    // The cars' charging sessions of the span (default: the last 30 days), with energy and cost.
+    'GET /api/charging': (_req, url) => {
+      const solar = requireSolar(deps);
+      const { from, to } = span(url, 30 * 24 * 3600);
+      return { cars: deps.cars ?? [], ...chargingAnswer(energyDeps(deps, solar), from, to) };
+    },
+    // The latest weekly scan of the Portale Offerte; null before the first.
+    'GET /api/offers': () => ({ scan: lastScan(deps.db) }),
     // Water heater (aroSTOR) from its plug: totals of the period and power, per minute up to two days, per quarter beyond.
     'GET /api/dhw': (_req, url) => {
       const dhw = deps.plugs?.dhw;
@@ -274,6 +294,17 @@ function addNote(deps: WebDeps, body: unknown) {
   }
   const id = insertEvent(deps.db, 'note', when, { text: text.trim() });
   return { id, ts: when };
+}
+
+const BUCKETS: readonly Bucket[] = ['quarter', 'hour', 'day', 'month'];
+
+function energyDeps(deps: WebDeps, solar: SolarSync): EnergyDeps {
+  return {
+    db: deps.db,
+    waterHeater: Boolean(deps.plugs?.dhw),
+    ...(solar.gridCorrection ? { gridCorrection: solar.gridCorrection } : {}),
+    ...(deps.tariff ? { tariff: deps.tariff } : {}),
+  };
 }
 
 function requireSolar(deps: WebDeps): SolarSync {
