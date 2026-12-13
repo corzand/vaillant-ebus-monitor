@@ -50,3 +50,8 @@ export const RECIRC_LONG_SEC = 20 * 60;
 export function longestRun(runs: readonly { start: number; end: number }[]): number {
   return runs.reduce((max, r) => Math.max(max, r.end - r.start), 0);
 }
+
+/** The mean length of the runs, in seconds; null without runs. */
+export function averageRun(runs: readonly { start: number; end: number }[]): number | null {
+  return runs.length === 0 ? null : runs.reduce((sum, r) => sum + r.end - r.start, 0) / runs.length;
+}
