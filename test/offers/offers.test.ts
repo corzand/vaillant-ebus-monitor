@@ -47,8 +47,19 @@ const BANDED = offer({
   body: energy(price(0.2, '01') + price(0.15, '02') + price(0.1, '03'), '06'),
   extra: `<ComponentiRegolate><CODICE>01</CODICE></ComponentiRegolate>${discount('Benvenuto', '00', 50)}${discount('Bolletta web', '01', 12)}${discount('Con il gas', '99', 100)}`,
 });
-const TIERED = offer({ name: 'Scaglioni', vat: '3', body: energy(price(0.1, '01', '<CONSUMO_DA>0</CONSUMO_DA><CONSUMO_A>3000</CONSUMO_A>') + price(0.2, '01', '<CONSUMO_DA>3001</CONSUMO_DA>') + price(0.2)) });
-const PERIOD = offer({ name: 'Primi mesi', vat: '4', body: energy(price(0.1, '01', '<PeriodoValidita><DURATA>6</DURATA></PeriodoValidita>') + price(0.2)) });
+const withdrawal = (text: string) => `<CondizioniContrattuali><TIPOLOGIA_CONDIZIONE>05</TIPOLOGIA_CONDIZIONE><DESCRIZIONE>${text}</DESCRIZIONE><LIMITANTE>02</LIMITANTE></CondizioniContrattuali>`;
+const TIERED = offer({
+  name: 'Scaglioni',
+  vat: '3',
+  body: energy(price(0.1, '01', '<CONSUMO_DA>0</CONSUMO_DA><CONSUMO_A>3000</CONSUMO_A>') + price(0.2, '01', '<CONSUMO_DA>3001</CONSUMO_DA>') + price(0.2)),
+  extra: withdrawal('Oneri di Recesso Anticipato'),
+});
+const PERIOD = offer({
+  name: 'Primi mesi',
+  vat: '4',
+  body: energy(price(0.1, '01', '<PeriodoValidita><DURATA>6</DURATA></PeriodoValidita>') + price(0.2)),
+  extra: withdrawal('Fino a 50 euro nel primo anno'),
+});
 const DOC = `<?xml version="1.0"?><ListaOfferteMercatoLibero>${[
   SINGLE,
   offer({ name: 'Mono', body: energy(price(0.16, '01')) + yearly(60) }), // an older version of the same offer
@@ -118,7 +129,20 @@ describe('offers of the Portale Offerte', () => {
     assert.match(mail.text, /2\. Fasce .*\n.*\n {3}energia F1 0,2000 €\/kWh, F2 0,1500 €\/kWh, F3 0,1000 €\/kWh, quota fissa 40 € l'anno/);
     assert.match(mail.text, /sconti contati \(62 €\): Benvenuto, Bolletta web/);
     assert.ok(!mail.text.includes('4. '), 'three offers only');
+    assert.deepEqual(r.best.map((o) => o.withdrawalCharges), ['', null, 'Fino a 50 euro nel primo anno', null, null]);
+    assert.match(mail.text, /1\. Scaglioni[^]*?⚠ penale in caso di recesso anticipato \(importo massimo nella scheda sintetica del venditore\)/);
+    assert.match(mail.text, /⚠ penale in caso di recesso anticipato: Fino a 50 euro nel primo anno \(importo massimo/);
+    assert.match(mail.text, /Le penali di recesso anticipato sono ammesse dal 2024/);
+    assert.ok(!/condizioni limitanti:.*Recesso/.test(mail.text), 'not repeated among the limiting conditions');
     assert.match(mail.text, /CdispD stimato dal portale, 0,02 €\/kWh/);
+  });
+
+  it('explains the withdrawal charges only when an offer of the mail has them', () => {
+    const plain = `<L>${SINGLE}${BANDED}</L>`;
+    const r = rankOffers(plain, PARAMS, HOME, { eurPerKwh: { F1: 0.1, F2: 0.1, F3: 0.1 }, fixedPerYear: 72 }, NOW, '2026-12-18');
+    const text = formatOffersMail(r).text;
+    assert.ok(!text.includes('penale'), text);
+    assert.match(text, /prezzo fisso per 12 mesi/);
   });
 
   it('says when an offer is cheaper', () => {
