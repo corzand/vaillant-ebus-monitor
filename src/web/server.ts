@@ -119,6 +119,9 @@ export function createWebServer(deps: WebDeps): Server {
     },
     'GET /api/daily': (_req, url) => listDailyReports(deps.db, url.searchParams.get('from') ?? '0000-00-00', url.searchParams.get('to') ?? '9999-99-99'),
     'POST /api/notes': async (req) => addNote(deps, await readJson(req)),
+    // Errors of the dashboard in the browser (index.html sends them), into the app's log: the only way
+    // to see what a phone's console says. Nothing is stored; at most a few a minute.
+    'POST /api/client-error': async (req) => clientError(deps, req, await readJson(req)),
     // Photovoltaic quarters (Wh) with the derived house consumption, and the state of the SolarEdge link;
     // with a tariff, the cost of the grid import.
     'GET /api/solar': (_req, url) => {
@@ -305,6 +308,27 @@ function energyDeps(deps: WebDeps, solar: SolarSync): EnergyDeps {
     ...(solar.gridCorrection ? { gridCorrection: solar.gridCorrection } : {}),
     ...(deps.tariff ? { tariff: deps.tariff } : {}),
   };
+}
+
+const CLIENT_ERRORS_PER_MINUTE = 20;
+let clientErrors = { minute: 0, count: 0 };
+
+function clientError(deps: WebDeps, req: IncomingMessage, body: unknown): { ok: boolean } {
+  const minute = Math.floor(Date.now() / 60_000);
+  if (clientErrors.minute !== minute) clientErrors = { minute, count: 0 };
+  if (++clientErrors.count > CLIENT_ERRORS_PER_MINUTE) return { ok: false };
+  const b = (body ?? {}) as Record<string, unknown>;
+  const text = (key: string, max: number) => (typeof b[key] === 'string' ? (b[key] as string).slice(0, max) : undefined);
+  deps.log('warn', 'dashboard error in the browser', {
+    message: text('message', 300),
+    source: text('source', 200),
+    stack: text('stack', 1500),
+    href: text('href', 200),
+    started: b['started'] === true,
+    userAgent: String(req.headers['user-agent'] ?? '').slice(0, 200),
+    remote: isRemote(req),
+  });
+  return { ok: true };
 }
 
 function requireSolar(deps: WebDeps): SolarSync {
