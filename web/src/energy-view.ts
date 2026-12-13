@@ -108,3 +108,37 @@ export function niceMax(max: number): number {
   const p = 10 ** Math.floor(Math.log10(max));
   return ([1, 2, 5, 10].map((m) => m * p).find((v) => v >= max) ?? 10 * p);
 }
+
+/**
+ * Round ticks from 0 to a `niceMax` top (1, 2, 5 or 10 × a power of ten), 4 or 5 steps, and the
+ * decimals their labels need: 5 gives 0, 1, 2, 3, 4, 5, not 1.25 and 3.75.
+ */
+export function niceTicks(top: number): { ticks: number[]; digits: number } {
+  const p = 10 ** Math.floor(Math.log10(top) + 1e-9);
+  const m = Math.round(top / p);
+  const step = (m === 2 ? 0.5 : m === 5 ? 1 : m === 10 ? 2 : 0.2) * p;
+  const n = Math.round(top / step);
+  return { ticks: Array.from({ length: n + 1 }, (_, i) => i * step), digits: Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)) };
+}
+
+/**
+ * Quarter and hour bars are drawn in average power (kW): a quarter's kWh are a quarter of the power
+ * (a car charging at 3.6 kW makes 0.9 kWh bars), which reads wrong. Days and months stay in kWh.
+ */
+export function asPower(bucket: Bucket): boolean {
+  return bucket === 'quarter' || bucket === 'hour';
+}
+
+/** A bar's kWh as the average kW over its quarters with data. */
+export function averageKw(kwh: number, quarters: number): number {
+  return quarters > 0 ? (kwh * 4) / quarters : 0;
+}
+
+const BUCKET_NAME: Record<Bucket, string> = { quarter: "quarto d'ora", hour: 'ora', day: 'giorno', month: 'mese' };
+
+/** What the bars' axis measures. */
+export function axisLabel(bucket: Bucket, eur: boolean): string {
+  if (eur) return `€ per ${BUCKET_NAME[bucket]}`;
+  if (bucket === 'quarter') return "kWh all'ora (kW), media di ogni quarto d'ora";
+  return asPower(bucket) ? "kWh all'ora (kW)" : `kWh per ${BUCKET_NAME[bucket]}`;
+}

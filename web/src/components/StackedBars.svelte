@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { barName, finer, niceMax, type Bucket, type Part } from '../energy-view';
+  import { barName, finer, niceMax, niceTicks, type Bucket, type Part } from '../energy-view';
 
   export interface Bar {
     ts: number;
@@ -23,6 +23,7 @@
     lineUnit = undefined,
     lineColor = '--pv',
     label = 'Consumi della casa, divisi per parte',
+    axisLabel = undefined,
     height = 220,
     still = false,
     compare = undefined,
@@ -39,6 +40,8 @@
     lineColor?: string;
     /** What the chart shows, for screen readers. */
     label?: string;
+    /** What the left axis measures, written above it ("kW, media per quarto d'ora"). */
+    axisLabel?: string | undefined;
     height?: number;
     /** A picture only: bars are not touched one by one (the chart as a whole is a link). */
     still?: boolean;
@@ -66,7 +69,8 @@
   const barW = $derived(Math.max(1, compare ? (step - gap) / 2 : step - gap));
   const y = (v: number) => M.top + plotH - (v / top) * plotH;
   const yLine = (v: number) => M.top + plotH - (v / lineTop) * plotH;
-  const ticks = $derived([0, 0.25, 0.5, 0.75, 1].map((f) => f * top));
+  const scale = $derived(niceTicks(top));
+  const ticks = $derived(scale.ticks);
   const labelEvery = $derived(Math.max(1, Math.ceil(52 / step)));
 
   const tick = (ts: number): string => {
@@ -107,13 +111,16 @@
 {/snippet}
 
 <div class="wrap" bind:clientWidth={width}>
+  {#if axisLabel && bars.length > 0}
+    <p class="axis-label">{axisLabel}</p>
+  {/if}
   {#if bars.length === 0}
     <p class="empty">Nessun dato nel periodo</p>
   {:else}
     <svg {width} height={HEIGHT} role="img" aria-label="{label}, per {bucket === 'month' ? 'mese' : bucket === 'day' ? 'giorno' : 'ora'}">
       {#each ticks as t (t)}
         <line class="grid" x1={M.left} x2={M.left + plotW} y1={y(t)} y2={y(t)} />
-        <text class="axis" x={M.left - 6} y={y(t)} text-anchor="end" dominant-baseline="middle">{number(t, t < 10 && top <= 10 ? 1 : 0)}</text>
+        <text class="axis" x={M.left - 6} y={y(t)} text-anchor="end" dominant-baseline="middle">{number(t, scale.digits)}</text>
       {/each}
       {#if lineUnit}
         {#each [0, 0.5, 1] as f (f)}
@@ -192,6 +199,12 @@
 <style>
   .wrap {
     width: 100%;
+  }
+
+  .axis-label {
+    margin: 0 0 2px;
+    color: var(--muted);
+    font-size: 0.75rem;
   }
 
   svg {

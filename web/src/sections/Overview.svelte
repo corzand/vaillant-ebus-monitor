@@ -3,7 +3,7 @@
   import Card from '../components/Card.svelte';
   import EventList from '../components/EventList.svelte';
   import StackedBars from '../components/StackedBars.svelte';
-  import { partsOf } from '../energy-view';
+  import { averageKw, axisLabel, partsOf } from '../energy-view';
   import { api, at, dateTime, fmt, withUnit } from '../lib/dom';
   import { setPeriod } from '../lib/state';
   import type { OverviewAnswer } from '../lib/types';
@@ -41,7 +41,7 @@
   const bars = $derived(
     (data?.last24h?.bars ?? [])
       .filter((b) => b.quarters > 0)
-      .map((b) => ({ ts: b.ts, values: parts.map((p) => p.value(b.kwh)), line: b.pvQuarters === 0 ? null : b.pvKwh })),
+      .map((b) => ({ ts: b.ts, values: parts.map((p) => averageKw(p.value(b.kwh), b.quarters)), line: b.pvQuarters === 0 ? null : averageKw(b.pvKwh, b.pvQuarters) })),
   );
   const offers = $derived(data?.offers ?? null);
 
@@ -128,7 +128,7 @@
     <section aria-labelledby="day-title">
       <h2 id="day-title">Ultime 24 ore</h2>
       <a class="chart-link" href="#/energia" onclick={openDay}>
-        <StackedBars {bars} {parts} bucket="hour" unit="kWh" digits={2} lineLabel="Fotovoltaico" height={150} still />
+        <StackedBars {bars} {parts} bucket="hour" unit="kW" digits={2} lineLabel="Fotovoltaico" height={150} axisLabel={axisLabel('hour', false)} still />
         <span class="open">Apri in Energia ›</span>
       </a>
     </section>
