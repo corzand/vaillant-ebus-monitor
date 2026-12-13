@@ -4,6 +4,7 @@ import { HOME_TIME_ZONE, localDate, localToUtc } from './analytics/time.ts';
 import type { MailConfig } from './notify/notifier.ts';
 import type { GridCorrection } from './solaredge/grid.ts';
 import type { SolarEdgeConfig } from './solaredge/sync.ts';
+import { PORTAL_URL } from './offers/portal.ts';
 import { parseSchedule, type KwhCharge, type Schedule, type Tariff, type YearCharge } from './tariff/tariff.ts';
 import type { PlugConfig } from './tuya/plug.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
@@ -61,6 +62,19 @@ export interface Config {
   charging: ChargingConfig | undefined;
   /** The electricity tariff (TARIFF_*), for the cost of the grid import; unset = no cost shown. */
   tariff: Tariff | undefined;
+  /**
+   * The weekly scan of the Portale Offerte for a cheaper fixed-price offer (src/offers/): the home's
+   * zone as ISTAT codes and whether it is the household's residence. Unset (OFFERS_ZONE) = no scan.
+   */
+  offers: OffersConfig | undefined;
+}
+
+export interface OffersConfig {
+  region: string;
+  province: string;
+  municipality: string;
+  resident: boolean;
+  portalUrl: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -100,7 +114,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
+    offers: offersConfig(env),
   };
+}
+
+/** OFFERS_ZONE=region/province/municipality, ISTAT codes (e.g. 08/037/037006); OFFERS_RESIDENT=no for a second home. */
+export function offersConfig(env: NodeJS.ProcessEnv): OffersConfig | undefined {
+  const zone = env['OFFERS_ZONE'];
+  if (!zone) return undefined;
+  const m = /^(\d{2})\/(\d{3})\/(\d{6})$/.exec(zone.trim());
+  if (!m) throw new Error(`OFFERS_ZONE: expected ISTAT codes region/province/municipality like 08/037/037006, got "${zone}"`);
+  if (!m[3]!.startsWith(m[2]!)) throw new Error('OFFERS_ZONE: the municipality code starts with its province code');
+  const resident = env['OFFERS_RESIDENT'] ?? 'yes';
+  if (resident !== 'yes' && resident !== 'no') throw new Error('OFFERS_RESIDENT is yes or no');
+  return { region: m[1]!, province: m[2]!, municipality: m[3]!, resident: resident === 'yes', portalUrl: env['OFFERS_PORTAL_URL'] || PORTAL_URL };
 }
 
 const TARIFF_KWH: Record<KwhCharge, string> = {

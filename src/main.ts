@@ -133,6 +133,7 @@ server.listen(config.httpPort, () =>
     solarEdge: Boolean(solar),
     cars: charging ? config.charging!.cars.map((c) => c.name).join('+') : 'none',
     tariff: config.tariff ? 'on' : 'off',
+    offersScan: config.offers && config.tariff && solar ? 'friday 07:30' : 'off',
     plugs: Object.keys(plugs).join('+') || 'none',
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),
