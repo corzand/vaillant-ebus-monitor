@@ -528,8 +528,13 @@ async function loadCharts(span: Span): Promise<void> {
 /** `GET /api/solar` (src/solaredge/sync.ts): quarters in Wh, battery state 0–1. */
 interface SolarAnswer {
   status: { authorized: boolean; lastUpdate: number | null; lastError: string | null; callsThisMonth: number; monthlyCalls: number };
+  /** Cars whose charging is recognised, in their order (EV_CARS); empty = none. */
+  cars: string[];
   rows: SolarRow[];
 }
+
+/** Colours of the cars' bars, in the order of EV_CARS. */
+const CAR_COLORS = ['--ev1', '--ev2', '--ev3'];
 
 const SOLAR_CHARTS = ['chart-solar', 'chart-battery', 'chart-dhw'];
 
@@ -553,9 +558,11 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
   const hp = heatPumpQuarters({ ts: series.ts, values: series.values['electricPower'] ?? [], resolution: series.resolution }, quarters);
   const waterHeater = dhw ? plugQuarters(dhw.series, quarters) : null;
   const chartSeries = (values: Record<string, (number | null)[]>): Series => ({ ts: quarters, values, resolution: 'raw' });
-  // The house consumption as stacked bars: heating heat pump, hot-water heat pump, rest of the house.
-  // Each bar is drawn from zero to its running total, the tallest first, so each covers the one under it.
+  // The house consumption as stacked bars: heating heat pump, hot-water heat pump, each car's
+  // charging, rest of the house. Each bar is drawn from zero to its running total, the tallest
+  // first, so each covers the one under it.
   const bucket = bucketSeconds(Math.min(span.to, nowSec()) - span.from);
+  const cars = solar.cars;
   const stack = houseStack(
     quarters,
     rows.map((r) => quarterKw(r.loadWh)),
@@ -563,20 +570,40 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
     waterHeater ?? [],
     rows.map((r) => quarterKw(r.pvWh)),
     bucket,
+    rows.map((r) => (r.ev ? { car: r.ev.car, kw: quarterKw(r.ev.wh)! } : null)),
+    cars,
   );
   const sum = (...parts: number[][]) => stack.ts.map((_, i) => parts.reduce((a, p) => a + p[i]!, 0));
+  // Running totals from the bottom: heating, hot water, then the cars in their order.
+  const below: number[][] = [stack.heating, stack.hotWater];
+  const carTotals = cars.map((name) => {
+    below.push(stack.cars[name]!);
+    return sum(...below);
+  });
+  if (cars.length > 0) {
+    $('solar-parts').textContent = `Ogni barra è il consumo di tutta la casa, diviso in riscaldamento (aroTHERM), acqua calda (aroSTOR), ricariche delle auto (${cars.join(', ')}) e resto (elettrodomestici, luci).`;
+  }
   $('solar-chart-title').textContent = `Consumi e produzione, media ${bucket === QUARTER ? 'per quarto d\'ora' : bucket === 3600 ? 'oraria' : 'giornaliera'} (kW)`;
   drawChart(
     'chart-solar',
     [
       { key: 'rest', name: 'Resto della casa', color: '--rest', bars: true, digits: 2, legend: stack.rest },
+      ...cars
+        .map((name, i) => ({ key: `car${i}`, name: `${name} (ricarica)`, color: CAR_COLORS[i % CAR_COLORS.length]!, bars: true, digits: 2, legend: stack.cars[name]! }))
+        .reverse(),
       ...(waterHeater ? [{ key: 'hotWater', name: 'aroSTOR (acqua calda)', color: '--dhw', bars: true, digits: 2, legend: stack.hotWater }] : []),
       { key: 'heating', name: 'aroTHERM (riscaldamento)', color: '--hp', bars: true, digits: 2 },
       { key: 'pv', name: 'Produzione FV', color: '--pv', stepped: true, digits: 2 },
     ],
     {
       ts: stack.ts,
-      values: { rest: sum(stack.heating, stack.hotWater, stack.rest), hotWater: sum(stack.heating, stack.hotWater), heating: stack.heating, pv: stack.pv },
+      values: {
+        rest: sum(...below, stack.rest),
+        ...Object.fromEntries(carTotals.map((total, i) => [`car${i}`, total])),
+        hotWater: sum(stack.heating, stack.hotWater),
+        heating: stack.heating,
+        pv: stack.pv,
+      },
       resolution: 'raw',
     },
     changes,
@@ -614,6 +641,16 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
             ),
           ]
         : []),
+      ...cars.map((name) => {
+        const c = t.cars[name];
+        return card(
+          `Ricariche ${name}`,
+          c ? `≈ ${fmt(c.kwh)} kWh` : '0 kWh',
+          c
+            ? `${c.sessions === 1 ? '1 ricarica' : `${c.sessions} ricariche`} · ${pct(c.kwh, t.loadKwh)} del consumo della casa${c.uncertainKwh >= 0.5 ? ` · ${fmt(c.uncertainKwh)} kWh con auto incerta` : ''}`
+            : 'nessuna ricarica riconosciuta nel periodo',
+        );
+      }),
       card('Produzione fotovoltaico', withUnit(t.pvKwh, 'kWh'), t.pvKwh > 0 ? `usata in casa ${pct(t.pvKwh - t.exportKwh, t.pvKwh)}` : undefined),
       card('Dalla rete', withUnit(t.importKwh, 'kWh'), `verso la rete ${withUnit(t.exportKwh, 'kWh')}`),
       card('Autosufficienza', pct(t.loadKwh - t.importKwh, t.loadKwh), 'consumo coperto da fotovoltaico e batterie'),
@@ -637,6 +674,9 @@ function renderSolar(solar: SolarAnswer | null, series: Series, changes: StoredE
         ? 'Nessun dato del fotovoltaico nel periodo. '
         : `Bilancio completo per il ${fmt(Math.min(1, t.complete / expected) * 100, 0)}% del periodo: i totali sono parziali. `,
     );
+  }
+  if (cars.length > 0) {
+    parts.push('Le ricariche sono riconosciute dal profilo dei consumi, tolte le pompe di calore misurate; l\'auto è incerta quando la potenza sta tra quelle delle due. ');
   }
   if (st.lastUpdate !== null) {
     parts.push(`I dati arrivano da SolarEdge ogni 2 ore circa (ultimo aggiornamento ${dateTime.format(new Date(st.lastUpdate * 1000))}).`);

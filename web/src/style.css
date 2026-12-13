@@ -25,6 +25,9 @@
   --pv: #1098ad;
   --battery: #2f9e44;
   --dhw: #3b5bdb;
+  --ev1: #ae3ec9;
+  --ev2: #f59f00;
+  --ev3: #0ca678;
   /* Recirculation-pump runs, drawn as translucent bands behind the water-heater line. */
   --recirc: rgba(240, 140, 0, 0.35);
 }
@@ -54,6 +57,9 @@
     --pv: #12b886;
     --battery: #40c057;
     --dhw: #748ffc;
+    --ev1: #da77f2;
+    --ev2: #fcc419;
+    --ev3: #38d9a9;
     --recirc: rgba(255, 169, 77, 0.35);
   }
 }

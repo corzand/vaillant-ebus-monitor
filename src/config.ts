@@ -1,4 +1,6 @@
 import { dirname, join } from 'node:path';
+import type { ChargingConfig } from './analytics/ev-charging.ts';
+import { HOME_TIME_ZONE, localToUtc } from './analytics/time.ts';
 import type { MailConfig } from './notify/notifier.ts';
 import type { SolarEdgeConfig } from './solaredge/sync.ts';
 import type { PlugConfig } from './tuya/plug.ts';
@@ -49,6 +51,12 @@ export interface Config {
    * recirculation pump (TUYA_RECIRC_*). A plug without settings is not read.
    */
   plugs: { dhw?: PlugConfig; recirc?: PlugConfig };
+  /**
+   * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
+   * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
+   * Unset = not recognised.
+   */
+  charging: ChargingConfig | undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -86,7 +94,54 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...optional('dhw', plugConfig(env, 'TUYA_DHW')),
       ...optional('recirc', plugConfig(env, 'TUYA_RECIRC')),
     },
+    charging: chargingConfig(env),
   };
+}
+
+/**
+ * EV_CARS=name:kW[:max kWh per session],... e.g. "Car A:2.4,Car B:3.0:11". The heating bands of a
+ * winter without heat-pump readings: EV_BANDS_WEEKDAY and EV_BANDS_WEEKEND ("06:00-09:00,13:00-19:45"),
+ * valid until EV_BANDS_UNTIL (a local date), with the heat pump at up to EV_BANDS_HEAT_PUMP_KW in a band.
+ */
+export function chargingConfig(env: NodeJS.ProcessEnv): ChargingConfig | undefined {
+  const raw = env['EV_CARS'];
+  if (!raw) return undefined;
+  const cars = raw.split(',').map((item) => {
+    const [name, kw, maxKwh] = item.split(':').map((s) => s.trim());
+    const power = Number(kw);
+    const max = maxKwh === undefined || maxKwh === '' ? undefined : Number(maxKwh);
+    if (!name || !Number.isFinite(power) || power <= 0 || (max !== undefined && (!Number.isFinite(max) || max <= 0))) {
+      throw new Error(`EV_CARS: expected name:kW[:max kWh], got "${item}"`);
+    }
+    return { name, kw: power, ...(max !== undefined ? { maxKwh: max } : {}) };
+  });
+  if (new Set(cars.map((c) => c.name)).size !== cars.length) throw new Error('EV_CARS: car names must differ');
+  const weekday = env['EV_BANDS_WEEKDAY'];
+  const weekend = env['EV_BANDS_WEEKEND'];
+  const until = env['EV_BANDS_UNTIL'];
+  if (!weekday && !weekend && !until) return { cars };
+  if (!weekday || !weekend || !until) throw new Error('EV_BANDS_WEEKDAY, EV_BANDS_WEEKEND and EV_BANDS_UNTIL go together');
+  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until);
+  if (!date) throw new Error(`EV_BANDS_UNTIL: expected YYYY-MM-DD, got "${until}"`);
+  return {
+    cars,
+    bands: {
+      weekday: bandList('EV_BANDS_WEEKDAY', weekday),
+      weekend: bandList('EV_BANDS_WEEKEND', weekend),
+      until: localToUtc(Number(date[1]), Number(date[2]), Number(date[3]), 0, HOME_TIME_ZONE),
+      heatPumpKw: float(env, 'EV_BANDS_HEAT_PUMP_KW', 2.5),
+    },
+  };
+}
+
+function bandList(name: string, raw: string): [number, number][] {
+  return raw.split(',').map((item) => {
+    const m = /^\s*(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})\s*$/.exec(item);
+    const from = m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+    const to = m ? Number(m[3]) * 60 + Number(m[4]) : NaN;
+    if (!m || !(from < to) || to > 24 * 60) throw new Error(`${name}: expected HH:MM-HH:MM,..., got "${item}"`);
+    return [from, to];
+  });
 }
 
 function plugConfig(env: NodeJS.ProcessEnv, prefix: string): PlugConfig | undefined {

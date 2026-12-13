@@ -76,6 +76,8 @@ describe('web server, photovoltaic routes', () => {
     assert.equal(r.status, 200);
     assert.equal(body.rows.length, 1);
     assert.equal(body.rows[0].loadWh, 115);
+    assert.equal(body.rows[0].ev, null);
+    assert.deepEqual(body.cars, []);
     assert.equal(body.status.authorized, false);
   });
 
