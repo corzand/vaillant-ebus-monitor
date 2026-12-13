@@ -18,7 +18,7 @@ import {
 } from './period';
 import { bucketSeconds, heatPumpQuarters, houseStack, plugQuarters, QUARTER, quarterKw, solarTotals, type SolarRow } from './solar';
 import { withGaps, type DhwAnswer } from './dhw';
-import { BANDS, billSections, euro, splitCost, type PeriodCost } from './cost';
+import { BANDS, billSections, euro, monthName, splitCost, type PeriodCost } from './cost';
 
 // --- API types (mirror of the server answers) ------------------------------------------------
 
@@ -778,6 +778,9 @@ function renderCost(cost: PeriodCost, rows: SolarRow[], heatingKw: (number | nul
       `Prezzi in vigore: ${sameInBands ? `${euro(prices[0]!, 4)}/kWh` : BANDS.map((b, i) => `${b} ${euro(prices[i]!, 4)}/kWh`).join(', ')} tutto compreso (energia, dispacciamento, trasporto, oneri di sistema, accise e IVA) e ${euro(cost.rates.fixedEurPerDay, 2)} al giorno di quote fisse e potenza.`,
       'La spesa per l\'energia è divisa quarto d\'ora per quarto d\'ora in proporzione ai consumi, come il fotovoltaico e le batterie; le quote fisse non sono divise.',
     );
+    if (cost.regulatedUntil) {
+      note.push(`Dispacciamento, trasporto e oneri di sistema sono i valori pubblicati da ARERA ogni mese, fino a ${monthName(cost.regulatedUntil)}; per i mesi dopo vale l'ultimo.`);
+    }
   } else {
     $('cost-bill').replaceChildren();
     note.push('Nessun quarto d\'ora con prelievo noto e tariffa configurata nel periodo.');

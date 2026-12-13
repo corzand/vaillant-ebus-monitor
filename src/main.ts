@@ -23,6 +23,7 @@ import { DHW_DEVICE, PlugReader, RECIRC_DEVICE } from './tuya/reader.ts';
 import { openDb } from './store/db.ts';
 import { Store } from './store/store.ts';
 import { AccessVerifier } from './web/access-jwt.ts';
+import { TariffSource } from './tariff/arera.ts';
 import { createWebServer } from './web/server.ts';
 
 const config = loadConfig();
@@ -48,6 +49,7 @@ const solar = config.solarEdge
   ? new SolarSync({ db, tokens: new TokenFile(config.solarEdge.tokenFile), notifier, log, config: config.solarEdge })
   : undefined;
 const charging = solar && config.charging ? new ChargingTagger(db, config.charging, config.solarEdge?.gridCorrection) : undefined;
+const tariff = config.tariff ? new TariffSource(db, config.tariff, { resident: config.resident, arera: Boolean(config.regulatedFromArera) }) : undefined;
 const plugs = {
   ...(config.plugs.dhw ? { dhw: new PlugReader(db, DHW_DEVICE, config.plugs.dhw, log) } : {}),
   ...(config.plugs.recirc ? { recirc: new PlugReader(db, RECIRC_DEVICE, config.plugs.recirc, log) } : {}),
@@ -64,6 +66,7 @@ const jobs = new Jobs({
   processKeys: metricsOf(catalog, 'process').map(([k]) => k),
   ...(solar ? { solar } : {}),
   ...(charging ? { charging } : {}),
+  ...(tariff ? { tariff } : {}),
   plugs: Object.values(plugs),
   ...(config.clockSync.enabled
     ? {
@@ -113,7 +116,7 @@ const server = createWebServer({
   ...(config.access ? { access: new AccessVerifier(config.access.teamDomain, config.access.aud) } : {}),
   ...(solar ? { solar } : {}),
   ...(config.charging ? { cars: config.charging.cars.map((c) => c.name) } : {}),
-  ...(config.tariff ? { tariff: config.tariff } : {}),
+  ...(tariff ? { tariff } : {}),
   plugs,
 });
 
@@ -132,7 +135,7 @@ server.listen(config.httpPort, () =>
     modulationTest: config.modulationTest.enabled,
     solarEdge: Boolean(solar),
     cars: charging ? config.charging!.cars.map((c) => c.name).join('+') : 'none',
-    tariff: config.tariff ? 'on' : 'off',
+    tariff: config.tariff ? (config.regulatedFromArera ? 'on, regulated charges from ARERA' : 'on') : 'off',
     offersScan: config.offers && config.tariff && solar ? 'friday 07:30' : 'off',
     plugs: Object.keys(plugs).join('+') || 'none',
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',

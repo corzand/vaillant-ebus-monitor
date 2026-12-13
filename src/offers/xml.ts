@@ -1,11 +1,13 @@
 /**
- * A small XML reader for the offers file of the Portale Offerte: elements and text only (attributes,
- * comments, processing instructions and the namespace prefixes are dropped). Enough for a data file
- * with a fixed layout, without a runtime dependency.
+ * A small XML reader for data files with a fixed layout (the offers of the Portale Offerte, the
+ * sheets of an xlsx): elements, attributes and text; comments, processing instructions and the
+ * namespace prefixes of element names are dropped. No runtime dependency.
  */
 
 export interface XmlElement {
   name: string;
+  /** Attributes as written (`r:id` keeps its prefix), values decoded. */
+  attrs: Record<string, string>;
   children: XmlElement[];
   /** Text directly inside the element, trimmed and with the entities decoded. */
   text: string;
@@ -21,7 +23,14 @@ function decode(text: string): string {
   });
 }
 
-const TOKEN = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<!DOCTYPE[^>]*>|<(\/?)([^\s/>]+)[^>]*?(\/?)>/g;
+const TOKEN = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<!DOCTYPE[^>]*>|<(\/?)([^\s/>]+)((?:\s+[^\s=>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/g;
+const ATTR = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+
+function attributes(raw: string | undefined): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  if (raw) for (const a of raw.matchAll(ATTR)) attrs[a[1]!] = decode(a[2] ?? a[3] ?? '');
+  return attrs;
+}
 
 /** Parses one XML fragment with a single root element. */
 export function parseXml(xml: string): XmlElement {
@@ -49,9 +58,9 @@ export function parseXml(xml: string): XmlElement {
       if (stack.length === 0) root = open.el;
       continue;
     }
-    const el: XmlElement = { name: local, children: [], text: '' };
+    const el: XmlElement = { name: local, attrs: attributes(m[4]), children: [], text: '' };
     stack.at(-1)?.el.children.push(el);
-    if (m[4] === '/') {
+    if (m[5] === '/') {
       if (stack.length === 0) root = el;
     } else {
       stack.push({ el, text: [] });

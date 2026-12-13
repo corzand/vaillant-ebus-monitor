@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { billSections, euro, splitCost, type CostItems } from '../../web/src/cost.ts';
+import { billSections, euro, monthName, splitCost, type CostItems } from '../../web/src/cost.ts';
 
 const close = (actual: number | undefined, expected: number) => assert.ok(actual !== undefined && Math.abs(actual - expected) < 1e-12, `${actual} ≠ ${expected}`);
 const ev = (car: string, wh: number) => ({ car, certainty: 'sure', session: 0, wh });
@@ -31,6 +31,11 @@ describe('dashboard: electricity cost', () => {
       billSections(items).map((s) => s.eur),
       [18, 17, 5, 4, 4.4],
     );
+  });
+
+  it('names the month of the regulated charges', () => {
+    assert.equal(monthName('2026-11'), 'novembre 2026');
+    assert.equal(monthName('2027-01'), 'gennaio 2027');
   });
 
   it('writes euro the Italian way, cents of a cent for small amounts', () => {
