@@ -1,0 +1,189 @@
+# Progetto della nuova dashboard
+
+Il progetto per dividere la dashboard in sezioni e per poter approfondire. È stato concordato con l'utente il 13 dicembre 2026, prima di scrivere codice.
+
+## Situazione di partenza
+
+La dashboard è una pagina sola, che si allunga in fondo a ogni nuova funzione:
+- in alto Oggi e Adesso;
+- la barra del periodo;
+- totali e grafici della pompa di calore;
+- Casa e fotovoltaico, Spesa elettrica, Acqua calda;
+- in fondo Giorni ed Eventi.
+
+Il codice sta quasi tutto in `web/src/main.ts`, circa 1 200 righe che costruiscono la pagina a mano. Per approfondire c'è solo lo zoom trascinando su un grafico, che sul telefono non funziona. Su un anno, "Casa e fotovoltaico" scarica 7,5 MB di quarti d'ora.
+
+## Cosa vogliamo
+
+- Sezioni separate, con una **Panoramica** iniziale che risponde a "va tutto bene?" e "quanto consumo e spendo oggi?". Ogni riquadro porta alla sua sezione.
+- **Approfondimento** in quattro modi:
+  - nel tempo: mese, giorno, ore;
+  - nei componenti: dalla casa al singolo consumatore, fino alla singola ricarica o al singolo ciclo;
+  - nei dettagli tecnici: prima kWh, € e comfort, poi mandata, modulazione e parametri;
+  - nei confronti: con il periodo precedente, poi con lo stesso periodo dell'anno scorso.
+- **Telefono e PC alla pari**. Sul telefono la navigazione sta in basso.
+
+## Ipotesi
+
+1. Il periodo resta unico e si conserva passando da una sezione all'altra (decisione del 16 novembre). La Panoramica guarda sempre all'istante attuale e a oggi.
+2. Ogni vista ha il suo indirizzo: si può salvare nei preferiti e il tasto "indietro" funziona.
+3. Il server resta senza dipendenze a runtime. Il framework della dashboard è solo una dipendenza di sviluppo: l'immagine contiene i file statici già compilati.
+4. Ogni sezione carica solo i suoi dati: il Pi ha 1 GB di RAM e il telefono va servito bene.
+5. Accesso e sicurezza non cambiano (rete di casa più Cloudflare Access).
+6. Si procede a passi, uno per PR, con la dashboard sempre usabile.
+7. Il report delle 8 e la mail delle offerte non cambiano.
+
+## Progetto
+
+### Struttura e navigazione
+
+- **Una sola pagina, le sezioni come viste**, ognuna con il suo indirizzo:
+  - `#/` Panoramica;
+  - `#/energia`, `#/riscaldamento`, `#/acqua-calda`, `#/eventi`;
+  - approfondimenti come `#/energia/ricariche`, `#/energia/offerte` e `#/riscaldamento/cicli`.
+- **Periodo e confronto nell'indirizzo**: `?range=7` oppure `?from=…&to=…` come oggi, più `&cmp=prev` o `&cmp=year`.
+- **Layout**:
+  - in alto il titolo e lo stato;
+  - sul PC le sezioni sono schede in alto; sul telefono, sotto i 640 px, una barra fissa in basso con cinque icone ed etichette;
+  - la barra del periodo sta nelle sezioni, non nella Panoramica. Sul telefono si riduce a una riga che si apre toccandola.
+- **Dati**:
+  - ogni sezione chiede all'API i suoi dati quando si apre o cambia il periodo;
+  - le risposte restano in memoria per periodo;
+  - ogni 5 minuti si aggiorna solo la sezione visibile.
+
+### Panoramica
+
+Non ha barra del periodo. Dall'alto in basso:
+
+1. **Stato**: "Tutto regolare" con l'ora dell'ultima lettura. Altrimenti un riquadro per ogni problema aperto: bus muto, anomalia attiva, SolarEdge fermo da più di 6 ore, presa che non risponde.
+2. **Adesso**:
+   - pompa di calore: compressore, potenza, mandata;
+   - acqua calda: potenza e stato;
+   - temperatura esterna;
+   - costo dell'ultimo quarto d'ora arrivato da SolarEdge, che ha circa 2 ore di ritardo, con l'ora a cui si riferisce.
+3. **Oggi** dalla mezzanotte, ogni numero con il confronto "ieri alla stessa ora": kWh della pompa di calore, kWh dell'acqua calda, consumo della casa e spesa, fotovoltaico, ricariche.
+4. **Ultime 24 ore**: grafico compatto dei consumi per componente, con la produzione. Toccandolo si apre Energia.
+5. **Offerte**: esito dell'ultima scansione settimanale.
+6. **Ultimi eventi**: i 3 più recenti.
+
+"Adesso" si aggiorna ogni minuto, il resto ogni 5 minuti. Un `/api/overview` raccoglie i dati in una sola chiamata.
+
+### Energia e spesa
+
+1. **Numeri del periodo**: consumo della casa, spesa, fotovoltaico prodotto e usato, autosufficienza, prelievo e immissione.
+2. **Grafico**:
+   - barre impilate per componente (pompa di calore, acqua calda, ogni auto, resto), con la linea della produzione;
+   - interruttore kWh / €;
+   - barre per mese oltre i 3 mesi, per giorno fino a 3 mesi, per ora fino a 10 giorni, per quarto d'ora fino a 2 giorni;
+   - **approfondimento nel tempo**: toccando una barra, quella barra diventa il periodo. Sopra il grafico c'è il percorso (Stagione › Dicembre › 13 dicembre) per risalire.
+3. **Chi consuma**: una riga per componente con kWh, percentuale, € ed eventuale confronto. Toccando una riga:
+   - pompa di calore → Riscaldamento;
+   - acqua calda → Acqua calda;
+   - un'auto → elenco delle sue ricariche (inizio, durata, kWh, €, auto certa o incerta). Toccando una ricarica si apre il suo giorno.
+4. **Spesa**: voci come in bolletta, quote fisse, prezzi in vigore, mese dei valori ARERA.
+5. **Offerte**: le prime 10 dell'ultima scansione, con penali, condizioni e collegamenti.
+6. **Dettagli tecnici**, chiusi all'inizio: batterie, prelievo e immissione per quarto d'ora.
+
+### Riscaldamento
+
+1. **Numeri del periodo**:
+   - kWh dal contatore, resa termica, COP stimato;
+   - **kWh per grado-giorno**, la misura usata nei confronti;
+   - ore di compressore, cicli (quanti, durata media, il più corto, sotto i 15 minuti);
+   - mandata media, esterna media;
+   - spesa attribuita.
+2. **Barre per giorno** (kWh) con la linea dei gradi-giorno. Toccando un giorno si apre quel giorno.
+3. **Grafici di dettaglio**: temperature, potenze, modulazione, con le linee dei cambi di parametro. Sul telefono modulazione e ritorno stanno nei dettagli tecnici.
+4. **Cicli**: elenco con inizio, durata, kWh, mandata media ed esterna. I cicli corti sono evidenziati; toccandone uno il grafico si centra su quel ciclo.
+5. **Giorni**: la tabella di oggi.
+6. **Impostazioni**: i parametri attuali e la loro storia.
+7. **Anomalie del periodo**.
+
+### Acqua calda
+
+1. **Numeri del periodo**:
+   - kWh, kWh al giorno;
+   - cicli, accensioni della resistenza e relativi kWh, consumo a riposo;
+   - spesa attribuita;
+   - ricircolo: avvii, ore, Wh, avviso per le corse oltre i 20 minuti.
+2. **Grafico**: potenza con le fasce del ricircolo sui periodi brevi; barre giornaliere sui periodi lunghi, con approfondimento.
+3. **Accensioni della resistenza**: elenco con data, durata e kWh.
+
+### Eventi
+
+- Cronologia del periodo: note, cambi di parametro (prima e dopo), anomalie con durata, assenze del bus, aggiornamenti, orologio della centralina.
+- Filtri: Tutti, Note, Impostazioni, Anomalie, Sistema.
+- "Aggiungi una nota".
+- Ogni evento porta al suo contesto: un cambio di parametro apre Riscaldamento sui 2 giorni prima e dopo; un'anomalia apre la sezione giusta, con il grafico centrato.
+
+### Confronti
+
+- **Scelta**: nella barra del periodo, "Confronta con: nessuno · periodo precedente · stesso periodo dell'anno scorso".
+  - Il periodo precedente ha la stessa durata, subito prima.
+  - L'anno scorso ha le stesse date; il 29 febbraio diventa il 28.
+- **Numeri**: valore di confronto e differenza ("125 kWh · era 140 · −11 %"). Il colore dice se è meglio o peggio:
+  - è meglio scendere per kWh, € e cicli corti;
+  - è meglio salire per COP e autosufficienza.
+- **Temperature diverse**: se l'esterna media differisce di oltre 2 °C, un avviso rimanda ai kWh per grado-giorno.
+- **Grafici a barre**: le barre del confronto vuote, accanto, allineate per posizione.
+- **Tabelle**: una colonna con la differenza.
+- **Dati mancanti**: "nessun dato per l'anno scorso", mai zeri. Prima del 14 dicembre 2025 non ci sono dati del fotovoltaico, prima di novembre 2026 non c'è il bus e prima dell'11 dicembre 2026 non c'è la presa. Senza tariffa non c'è spesa.
+- **Sovrapposizioni** sui grafici di dettaglio: rinviate.
+- **Dati**: il browser fa due chiamate alla stessa API.
+
+### Dati e API
+
+- **Somme lato server**: le somme per barra e per componente le calcola il server. La divisione fra componenti (`houseStack`, `splitCost`) diventa codice comune a server e dashboard. I quarti d'ora arrivano al browser solo fino a 2 giorni.
+- **Nuove API**:
+  - `/api/energy?bucket=…`: somme per barra e componente, kWh ed €;
+  - `/api/charging`: le sessioni di ricarica;
+  - `/api/offers`: l'ultima scansione, salvata nel database;
+  - `/api/overview`: i dati della Panoramica in una chiamata.
+
+### Tecnologia
+
+- **Svelte 5**, compilato da esbuild con il suo plugin. I tipi li controlla `svelte-check`, incluso in `npm run typecheck`. Se il plugin non funziona con la versione di esbuild, si usa la compilazione di Svelte con un piccolo script.
+- **Calcoli in TypeScript puro** (periodi, confronti, somme, divisione fra componenti), con test `node --test`. I componenti si limitano a mostrare i dati.
+- **uPlot** resta, avvolto in un componente. L'approfondimento si fa toccando, non trascinando.
+
+## Piano di lavoro
+
+| Passo | Contenuto |
+|---|---|
+| 1. Fondamenta | Svelte, struttura, indirizzi, navigazione, periodo condiviso, componente uPlot. I contenuti di oggi si spostano nelle cinque sezioni senza cambiare. |
+| 2. Dati lato server | Divisione per componente nel server; `/api/energy`, `/api/charging`, `/api/offers`; esito della scansione salvato. |
+| 3. Energia e spesa | Numeri, grafico kWh/€ con approfondimento nel tempo, "Chi consuma", ricariche, offerte, dettagli tecnici. |
+| 4. Panoramica | Stato, Adesso, Oggi con "ieri alla stessa ora", 24 ore, offerte, eventi; `/api/overview`. |
+| 5. Riscaldamento e Acqua calda | Barre giornaliere, cicli, impostazioni, kWh per grado-giorno; accensioni della resistenza. |
+| 6. Eventi | Filtri e collegamento al contesto. |
+| 7. Confronti | Periodo precedente e anno scorso: numeri, barre, tabelle, dati mancanti. |
+| Più avanti | Firma energetica (kWh al giorno contro esterna, prima e dopo una modifica), sovrapposizioni sui grafici. |
+
+**Verifiche a ogni passo**:
+- test della logica;
+- `svelte-check`;
+- screenshot a larghezza di telefono e di PC con `npm run dev`;
+- prova su una copia del database reale per peso e tempi delle risposte.
+
+## Rischi
+
+- **Plugin Svelte per esbuild**: va verificata la compatibilità per prima cosa.
+- **Regressioni nello spostamento dei contenuti**: il passo 1 non cambia nulla di quello che si vede, oltre alla divisione in sezioni.
+- **Telefono**: uPlot non gestisce il tocco per lo zoom. L'approfondimento si fa toccando barre e righe.
+
+## Registro delle decisioni
+
+| # | Decisione | Alternative scartate | Perché |
+|---|---|---|---|
+| 1 | Divisione mista: Panoramica, Energia e spesa, Riscaldamento, Acqua calda, Eventi | per impianto; per tema | energia e soldi sono trasversali; la pompa di calore è il cuore tecnico; le auto da sole sarebbero una sezione sottile (scelta lasciata a chi progetta) |
+| 2 | Approfondimento nel tempo, nei componenti, nei dettagli tecnici e nei confronti | uno solo | richiesta dell'utente |
+| 3 | Telefono e PC alla pari; sul telefono navigazione in basso | navigazione in alto | richiesta dell'utente; si raggiunge con il pollice |
+| 4 | Confronti con il periodo precedente, poi con lo stesso periodo dell'anno scorso | prima e dopo una modifica | richiesta dell'utente |
+| 5 | Periodo unico conservato fra le sezioni; Panoramica sull'istante attuale | un periodo per sezione | decisione del 16 novembre |
+| 6 | Nessuna dipendenza a runtime; ogni sezione carica i suoi dati | Grafana, librerie lato server | vincoli del progetto; Pi 3 con 1 GB |
+| 7 | Una pagina con le sezioni come viste, ognuna con il suo indirizzo | pagine HTML separate; pagina lunga con sezioni richiudibili | navigazione immediata, stato condiviso, dati per sezione |
+| 8 | Svelte 5 con esbuild e `svelte-check`; calcoli in TS puro con `node --test` | Preact con signals; senza framework | scelta dell'utente: un po' più efficiente e meno codice; nessun peso sul Pi |
+| 9 | Somme per barra e per componente calcolate dal server | tutto nel browser | 7,5 MB su un anno sono troppi per il telefono |
+| 10 | Confronti con due chiamate alla stessa API | API dedicate | nessun lavoro lato server; la cache c'è già |
+| 11 | Sette passi, il primo solo strutturale | rifacimento in un colpo | regressioni isolate, dashboard sempre usabile |
+| 12 | Firma energetica e sovrapposizioni rinviate | farle subito | non servono finché le basi non ci sono |
