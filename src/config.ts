@@ -281,7 +281,8 @@ function solarEdgeConfig(env: NodeJS.ProcessEnv): Config['solarEdge'] {
 
 /**
  * SOLAREDGE_GRID_SCALE (and SOLAREDGE_GRID_OFFSET_WH, SOLAREDGE_GRID_CORRECTION_UNTIL): the grid
- * meter reads `scale` times the real import and export plus `offset` Wh per quarter, until a local date.
+ * meter reads `scale` times the real import and export plus `offset` Wh per quarter, until a local
+ * date or time (YYYY-MM-DD, or YYYY-MM-DDTHH:MM for the hour the meter was fixed).
  */
 export function gridCorrection(env: NodeJS.ProcessEnv): GridCorrection | undefined {
   const raw = env['SOLAREDGE_GRID_SCALE'];
@@ -295,9 +296,11 @@ export function gridCorrection(env: NodeJS.ProcessEnv): GridCorrection | undefin
   if (offsetWh < 0) throw new Error('SOLAREDGE_GRID_OFFSET_WH cannot be negative');
   const until = env['SOLAREDGE_GRID_CORRECTION_UNTIL'];
   if (!until) return { scale, offsetWh };
-  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until);
-  if (!date) throw new Error(`SOLAREDGE_GRID_CORRECTION_UNTIL: expected YYYY-MM-DD, got "${until}"`);
-  return { scale, offsetWh, until: localToUtc(Number(date[1]), Number(date[2]), Number(date[3]), 0, HOME_TIME_ZONE) };
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/.exec(until);
+  const hour = m?.[4] === undefined ? 0 : Number(m[4]);
+  const minute = m?.[5] === undefined ? 0 : Number(m[5]);
+  if (!m || hour > 23 || minute > 59) throw new Error(`SOLAREDGE_GRID_CORRECTION_UNTIL: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM, got "${until}"`);
+  return { scale, offsetWh, until: localToUtc(Number(m[1]), Number(m[2]), Number(m[3]), hour, HOME_TIME_ZONE) + minute * 60 };
 }
 
 function remoteAuth(env: NodeJS.ProcessEnv): Config['remoteAuth'] {

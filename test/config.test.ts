@@ -59,6 +59,11 @@ describe('grid meter correction settings', () => {
     });
   });
 
+  it('ends at the hour the meter was fixed, in local time', () => {
+    assert.equal(gridCorrection({ SOLAREDGE_GRID_SCALE: '0.7', SOLAREDGE_GRID_CORRECTION_UNTIL: '2026-12-14T16:00' })!.until, Date.parse('2026-12-14T16:00:00+01:00') / 1000);
+    assert.equal(gridCorrection({ SOLAREDGE_GRID_SCALE: '0.7', SOLAREDGE_GRID_CORRECTION_UNTIL: '2026-07-01T09:30' })!.until, Date.parse('2026-07-01T09:30:00+02:00') / 1000);
+  });
+
   it('travels with the SolarEdge settings', () => {
     const c = loadConfig({ SOLAREDGE_CLIENT_ID: 'a', SOLAREDGE_CLIENT_SECRET: 'b', SOLAREDGE_SITE_ID: '1', SOLAREDGE_GRID_SCALE: '0.7' });
     assert.deepEqual(c.solarEdge?.gridCorrection, { scale: 0.7, offsetWh: 0 });
@@ -69,5 +74,6 @@ describe('grid meter correction settings', () => {
     assert.throws(() => gridCorrection({ SOLAREDGE_GRID_SCALE: '0.7', SOLAREDGE_GRID_OFFSET_WH: '-1' }), /negative/);
     assert.throws(() => gridCorrection({ SOLAREDGE_GRID_OFFSET_WH: '6' }), /need SOLAREDGE_GRID_SCALE/);
     assert.throws(() => gridCorrection({ SOLAREDGE_GRID_SCALE: '0.7', SOLAREDGE_GRID_CORRECTION_UNTIL: 'gennaio' }), /YYYY-MM-DD/);
+    assert.throws(() => gridCorrection({ SOLAREDGE_GRID_SCALE: '0.7', SOLAREDGE_GRID_CORRECTION_UNTIL: '2026-12-14T25:00' }), /YYYY-MM-DD/);
   });
 });
