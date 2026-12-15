@@ -129,6 +129,8 @@ export interface EnergyAnswer {
     waterHeater: { kwh: number; houseKwh: number; quarters: number } | null;
     cars: Record<string, { kwh: number; sessions: number; uncertainKwh: number }>;
     lastSoe: number | null;
+    /** Grid energy (kWh) of each part. */
+    grid: HouseParts;
     eur: HouseParts | null;
   };
   /** The period's electricity bill when the server has a tariff (TARIFF_*); null = none. */

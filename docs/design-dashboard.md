@@ -75,7 +75,7 @@ Non ha barra del periodo. Dall'alto in basso:
    - interruttore kWh / €;
    - barre per mese oltre i 3 mesi, per giorno fino a 3 mesi, per ora fino a 10 giorni, per quarto d'ora fino a 2 giorni;
    - **approfondimento nel tempo**: toccando una barra, quella barra diventa il periodo. Sopra il grafico c'è il percorso (Stagione › Dicembre › 13 dicembre) per risalire.
-3. **Chi consuma**: una riga per componente con kWh, percentuale, € ed eventuale confronto. Toccando una riga:
+3. **Chi consuma**: una riga per componente con kWh, percentuale, quota presa dalla rete, € ed eventuale confronto. Toccando una riga:
    - pompa di calore → Riscaldamento;
    - acqua calda → Acqua calda;
    - un'auto → elenco delle sue ricariche (inizio, durata, kWh, €, auto certa o incerta). Toccando una ricarica si apre il suo giorno.
@@ -209,3 +209,4 @@ Non ha barra del periodo. Dall'alto in basso:
 | 32 | Panoramica senza il costo dell'ultimo quarto d'ora (richiesta dell'utente, 13 dicembre) | tenerlo in "Adesso" | con SolarEdge in ritardo di circa 2 ore non è un "adesso"; la spesa del giorno resta in "Oggi" e il dettaglio in Energia |
 | 33 | Riscaldamento: "Adesso" sopra la barra del periodo, le impostazioni in fondo; niente più vecchio assetto, né nella sezione né nel report delle 8 (richiesta dell'utente, 13 dicembre) | l'ordine del passo 5 | lo stato attuale non dipende dal periodo; le impostazioni si guardano di rado; il riferimento dell'1–8 novembre non serve più |
 | 34 | Sotto il giorno le barre dell'energia sono in kWh all'ora (kW medi), anche quando ogni barra è un quarto d'ora; giorni e mesi restano in kWh; ogni asse dice la sua unità e le tacche sono tonde (richiesta dell'utente, 13 dicembre) | kWh per barra | una ricarica a 3,6 kW faceva barre da 0,9 kWh e la scala non tornava |
+| 35 | "Chi consuma" con la colonna "Rete": la quota dei kWh di ogni parte arrivata dalla rete, divisa quarto d'ora per quarto d'ora come la spesa (richiesta dell'utente, 15 dicembre) | solo kWh ed € | a parità di kWh due parti possono costare diverso, perché una ha consumato con il sole e l'altra di notte: senza la quota sembra un errore |

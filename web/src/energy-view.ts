@@ -42,6 +42,12 @@ export function partsOf(cars: readonly string[], waterHeater: boolean): Part[] {
   ];
 }
 
+/**
+ * How much of a part's energy came from the grid, 0–1; null when it used none. Never above 1: in a
+ * quarter when the grid also charges the batteries, the parts get more grid energy than they used.
+ */
+export const gridShare = (gridKwh: number, kwh: number): number | null => (kwh > 0 ? Math.min(1, gridKwh / kwh) : null);
+
 /** The span of a bar: from its start to the start of the next, in local time for days and months. */
 export function barSpan(ts: number, bucket: Bucket): Span {
   if (bucket === 'quarter') return { from: ts, to: ts + 900 };

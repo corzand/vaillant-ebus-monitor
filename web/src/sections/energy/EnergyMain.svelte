@@ -4,7 +4,7 @@
   import TimeChart from '../../components/TimeChart.svelte';
   import { alignBars, change, comparison, comparisonPoints, cutToData, type Better, type Comparison, type Span } from '../../compare';
   import { BANDS, billSections, euro, monthName } from '../../cost';
-  import { asPower, averageKw, axisLabel, barSpan, crumbs, partsOf } from '../../energy-view';
+  import { asPower, averageKw, axisLabel, barSpan, crumbs, gridShare, partsOf } from '../../energy-view';
   import { seasonStart } from '../../period';
   import { api, dateTime, fmt, nowSec, withUnit } from '../../lib/dom';
   import { compareSpanStore, periodSpan, setPeriod } from '../../lib/state';
@@ -191,13 +191,14 @@
       <table class="parts">
         <thead>
           <tr>
-            <th>Parte</th><th>kWh</th><th><abbr title="della casa">%</abbr></th>{#if t.eur}<th><abbr title="spesa per l'energia">€</abbr></th>{/if}{#if $compareSpanStore && other}<th
+            <th>Parte</th><th>kWh</th><th><abbr title="della casa">%</abbr></th><th><abbr title="quota dei suoi kWh presa dalla rete">Rete</abbr></th>{#if t.eur}<th><abbr title="spesa per l'energia">€</abbr></th>{/if}{#if $compareSpanStore && other}<th
                 ><abbr title="kWh rispetto al periodo di confronto">Δ</abbr></th
               >{/if}
           </tr>
         </thead>
         <tbody>
           {#each parts as part, i (part.id)}
+            {@const fromGrid = gridShare(part.value(t.grid), partKwh[i] ?? 0)}
             <tr>
               <td>
                 <span class="swatch" style="background: var({part.color})"></span>
@@ -205,13 +206,18 @@
               </td>
               <td>{fmt(partKwh[i] ?? 0)}</td>
               <td>{pct(partKwh[i] ?? 0, t.houseKwh)}</td>
-              {#if t.eur}<td>{euro(part.value(t.eur), 2)}</td>{/if}
+              <td>{fromGrid === null ? '—' : pct(fromGrid, 1)}</td>
+              {#if t.eur}<td>{fmt(part.value(t.eur), 2)}</td>{/if}
               {#if $compareSpanStore && other}<td>{change(partKwh[i] ?? 0, otherPartKwh?.[i] ?? null, 0.1) ?? '—'}</td>{/if}
             </tr>
           {/each}
         </tbody>
       </table>
     </div>
+    <p class="hint">
+      "Rete" è la quota dei kWh di ogni parte presa dalla rete; il resto viene da fotovoltaico e batterie.{#if t.eur}
+        {' '}La spesa conta solo quella: a parità di kWh, spende meno chi consuma quando c'è il sole o la batteria è carica.{/if}
+    </p>
     {#if data.cars.length > 0}
       <p class="hint">
         Le ricariche sono riconosciute dal profilo dei consumi, tolte le pompe di calore misurate. L'auto si deduce soprattutto dall'energia della ricarica: una
@@ -397,6 +403,14 @@
   .parts th,
   .parts td {
     padding: 6px 6px;
+  }
+
+  /* Six columns with the comparison: they have to fit a 360 px screen. */
+  @media (max-width: 640px) {
+    .parts th,
+    .parts td {
+      padding: 6px 4px;
+    }
   }
 
   abbr {

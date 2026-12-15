@@ -64,29 +64,33 @@ export function quarterParts(q: HouseQuarter): Parts | null {
 }
 
 /**
- * The quarter's cost split among the parts in proportion to their energy in it: what the grid gave
- * in a quarter is shared by everything running in it, like the photovoltaic and the batteries. When
- * the measured parts add up to more than the house they are scaled down to it; without the house
- * consumption, the cost goes to the rest.
+ * An amount of the quarter (grid energy or its cost) split among the parts in proportion to their
+ * energy in it: what the grid gave in a quarter is shared by everything running in it, like the
+ * photovoltaic and the batteries. When the measured parts add up to more than the house they are
+ * scaled down to it; without the house consumption, the amount goes to the rest.
  */
-export function quarterCost(q: HouseQuarter): Parts | null {
-  const cost = q.costEur;
-  if (cost === null) return null;
+function splitByUse(q: HouseQuarter, amount: number): Parts {
   const houseKwh = q.loadWh === null ? 0 : q.loadWh / 1000;
-  if (!(houseKwh > 0)) return { heating: 0, hotWater: 0, cars: {}, rest: cost };
+  if (!(houseKwh > 0)) return { heating: 0, hotWater: 0, cars: {}, rest: amount };
   const heating = Math.max(0, (q.heatingKw ?? 0) / 4);
   const hotWater = Math.max(0, (q.hotWaterKw ?? 0) / 4);
   const car = q.ev ? Math.max(0, q.ev.wh / 1000) : 0;
   const parts = heating + hotWater + car;
   const scale = parts > houseKwh ? houseKwh / parts : 1;
-  const share = (kwh: number) => (cost * kwh * scale) / houseKwh;
+  const share = (kwh: number) => (amount * kwh * scale) / houseKwh;
   return {
     heating: share(heating),
     hotWater: share(hotWater),
     cars: q.ev ? { [q.ev.car]: share(car) } : {},
-    rest: cost - share(heating) - share(hotWater) - share(car),
+    rest: amount - share(heating) - share(hotWater) - share(car),
   };
 }
+
+/** The cost of the quarter's grid import, split among the parts; null without a tariff or data. */
+export const quarterCost = (q: HouseQuarter): Parts | null => (q.costEur === null ? null : splitByUse(q, q.costEur));
+
+/** The quarter's grid import (kWh), split like its cost; null without data. */
+export const quarterGrid = (q: HouseQuarter): Parts | null => (q.importWh === null ? null : splitByUse(q, q.importWh / 1000));
 
 export type Bucket = 'quarter' | 'hour' | 'day' | 'month';
 
@@ -195,12 +199,17 @@ export interface HouseTotals {
   cars: Record<string, { kwh: number; sessions: number; uncertainKwh: number }>;
   /** Last known battery state, 0–1. */
   lastSoe: number | null;
+  /**
+   * Grid energy (kWh) of each part, which adds up to importKwh. It can exceed the part's own energy
+   * when the grid also charged the batteries.
+   */
+  grid: Parts;
   /** The cost of each part (euro, VAT included); null without a tariff. */
   eur: Parts | null;
 }
 
 export function houseTotals(quarters: readonly HouseQuarter[], cars: readonly string[], from: UnixSeconds): HouseTotals {
-  const t: HouseTotals = { complete: 0, houseKwh: 0, pvKwh: 0, importKwh: 0, exportKwh: 0, chargeKwh: 0, dischargeKwh: 0, heatPump: null, waterHeater: null, cars: {}, lastSoe: null, eur: null };
+  const t: HouseTotals = { complete: 0, houseKwh: 0, pvKwh: 0, importKwh: 0, exportKwh: 0, chargeKwh: 0, dischargeKwh: 0, heatPump: null, waterHeater: null, cars: {}, lastSoe: null, grid: emptyParts(cars), eur: null };
   const sessions = new Map<string, Set<number>>();
   let hp = { kwh: 0, houseKwh: 0, n: 0 };
   let wh = { kwh: 0, houseKwh: 0, n: 0 };
@@ -225,6 +234,8 @@ export function houseTotals(quarters: readonly HouseQuarter[], cars: readonly st
     t.houseKwh += house;
     t.pvKwh += (q.pvWh ?? 0) / 1000;
     t.importKwh += (q.importWh ?? 0) / 1000;
+    const grid = quarterGrid(q);
+    if (grid) addParts(t.grid, grid);
     t.exportKwh += (q.exportWh ?? 0) / 1000;
     t.chargeKwh += (q.chargeWh ?? 0) / 1000;
     t.dischargeKwh += (q.dischargeWh ?? 0) / 1000;
