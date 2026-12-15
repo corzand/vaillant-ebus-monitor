@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { asPower, averageKw, axisLabel, barSpan, crumbs, energyView, finer, niceMax, niceTicks, partsOf } from '../../web/src/energy-view.ts';
+import { asPower, averageKw, axisLabel, barSpan, crumbs, energyView, finer, gridShare, niceMax, niceTicks, partsOf } from '../../web/src/energy-view.ts';
 
 // Local times, whatever the time zone of the machine running the tests.
 const local = (y: number, m: number, d: number, h = 0) => Math.floor(new Date(y, m - 1, d, h).getTime() / 1000);
@@ -14,6 +14,13 @@ describe('dashboard: Energia e spesa', () => {
     const values = { heating: 1, hotWater: 2, cars: { A: 3 }, rest: 4 };
     assert.deepEqual(parts.map((p) => p.value(values)), [1, 2, 3, 0, 4]);
     assert.deepEqual(partsOf([], false).map((p) => p.id), ['heating', 'rest'], 'no water heater, no cars');
+  });
+
+  it('gives the grid share of a part, never above 1 and none without energy', () => {
+    assert.equal(gridShare(1, 4), 0.25);
+    assert.equal(gridShare(1.2, 1), 1, 'the grid also charged the batteries');
+    assert.equal(gridShare(0, 2), 0);
+    assert.equal(gridShare(0, 0), null);
   });
 
   it('opens a bar as a span, months and days in local time', () => {

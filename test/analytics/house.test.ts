@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoBucket, bucketStart, chargingSessions, houseBars, houseTotals, quarterAveragesOf, quarterCost, quarterParts, type HouseQuarter } from '../../src/analytics/house.ts';
+import { autoBucket, bucketStart, chargingSessions, houseBars, houseTotals, quarterAveragesOf, quarterCost, quarterGrid, quarterParts, type HouseQuarter } from '../../src/analytics/house.ts';
 
 const Q = 1_796_828_400; // a quarter start (and an hour start)
 const close = (actual: number | null | undefined, expected: number) => assert.ok(actual !== null && actual !== undefined && Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
@@ -47,6 +47,15 @@ describe('house parts, quarter by quarter', () => {
     close(over.rest, 0);
     assert.deepEqual(quarterCost(q(Q, { loadWh: null, costEur: 0.1 })), { heating: 0, hotWater: 0, cars: {}, rest: 0.1 });
     assert.equal(quarterCost(q(Q, { loadWh: 500 })), null, 'no tariff');
+  });
+
+  it('shares the grid energy like its cost', () => {
+    const g = quarterGrid(q(Q, { loadWh: 2000, importWh: 1000, heatingKw: 2, hotWaterKw: 1, ev: ev('A', Q, 'sure', 1000) }))!;
+    close(g.heating, 0.25);
+    close(g.hotWater, 0.125);
+    close(g.cars['A'], 0.5);
+    close(g.rest, 0.125);
+    assert.equal(quarterGrid(q(Q, { loadWh: 500, importWh: null })), null, 'no grid data');
   });
 });
 
@@ -129,6 +138,28 @@ describe('house totals', () => {
     assert.equal(t.cars['A']!.sessions, 1, 'the session started before the span is not counted');
     close(t.cars['A']!.uncertainKwh, 1.2);
     assert.deepEqual(t.cars['B'], { kwh: 0.6, sessions: 1, uncertainKwh: 0 });
+  });
+
+  it('gives parts with the same energy a different grid share, by when they ran', () => {
+    // Heating at night from the grid, hot water at noon from the sun: 0.5 kWh each.
+    const t = houseTotals(
+      [
+        q(Q, { loadWh: 1000, importWh: 1000, heatingKw: 2, costEur: 0.2 }),
+        q(Q + 900, { loadWh: 1000, pvWh: 1000, hotWaterKw: 2, costEur: 0 }),
+        q(Q + 1800, { loadWh: null, importWh: 400, costEur: 0.08 }),
+      ],
+      ['A'],
+      Q,
+    );
+    close(t.heatPump?.kwh, 0.5);
+    close(t.waterHeater?.kwh, 0.5);
+    close(t.grid.heating, 0.5);
+    close(t.grid.hotWater, 0);
+    close(t.grid.rest, 0.5);
+    close(t.grid.cars['A'], 0);
+    close(t.grid.heating + t.grid.hotWater + t.grid.rest, t.importKwh);
+    close(t.eur!.heating, 0.1);
+    close(t.eur!.hotWater, 0);
   });
 
   it('adds up the cost of each part', () => {
