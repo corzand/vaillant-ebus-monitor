@@ -23,12 +23,15 @@ export interface PlugStatus {
  */
 export const RETRY_DELAY_MS = 2_000;
 export const READ_WINDOW_MS = 50_000;
+/** How often a plug is looked at between its minute readings, where the moment it switches matters. */
+export const GLANCE_SEC = 5;
 
 /**
  * Reads one plug once a minute and stores one row. Read only: the request names only
  * the plug's read-only data points (src/tuya/protocol.ts). A plug at the edge of WiFi coverage
  * often misses a connection, so a failed reading is tried again within the minute; if all attempts
- * fail the minute is a gap (the plug keeps no history that could fill it later).
+ * fail the minute is a gap (the plug keeps no history that could fill it later). `glance` looks at the
+ * plug between those readings.
  */
 export class PlugReader {
   readonly device: PlugDevice;
@@ -40,6 +43,7 @@ export class PlugReader {
   private readonly clock: () => number;
   private state: PlugStatus = { lastReadingTs: null, lastReading: null, failuresInARow: 0, lastError: null };
   private running = false;
+  private glancing: Promise<void> | null = null;
 
   constructor(
     db: Db,
@@ -64,8 +68,10 @@ export class PlugReader {
     this.running = true;
     try {
       const started = this.clock();
+      // The plug accepts one connection at a time: a look under way ends first.
+      await this.glancing;
       let reading: PlugReading;
-      let ts = now;
+      let ts = now + Math.round((this.clock() - started) / 1000);
       for (;;) {
         try {
           reading = await this.read(this.config, ts);
@@ -86,6 +92,29 @@ export class PlugReader {
     } finally {
       this.running = false;
     }
+  }
+
+  /**
+   * One look between the minute readings: stored only when the load has gone above or below `onW` since
+   * the last reading, so a run starts and ends within GLANCE_SEC of the truth without a row every few
+   * seconds. No retry and no failure count: the next look is moments away, and the minute readings say
+   * whether the plug answers.
+   */
+  async glance(now: UnixSeconds, onW: number): Promise<void> {
+    const before = this.state.lastReading;
+    if (this.running || this.glancing || before === null) return;
+    this.glancing = (async () => {
+      try {
+        const reading = await this.read(this.config, now);
+        if ((reading.powerW >= onW) !== (before.powerW >= onW)) storePlugReading(this.db, this.device, now, reading);
+        this.state = { ...this.state, lastReadingTs: now, lastReading: reading };
+      } catch {
+        // Tried again at the next look.
+      } finally {
+        this.glancing = null;
+      }
+    })();
+    await this.glancing;
   }
 
   status(): PlugStatus {

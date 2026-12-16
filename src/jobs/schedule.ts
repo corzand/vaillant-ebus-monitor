@@ -16,6 +16,12 @@ function scheduleNext(next: (now: Date) => Date, fn: () => void): () => void {
   return () => clearTimeout(timer);
 }
 
+/** Every `seconds`, from now: for looks too frequent to be worth aligning to the clock. */
+export function everySeconds(seconds: number, fn: () => void): () => void {
+  const timer = setInterval(fn, seconds * 1000);
+  return () => clearInterval(timer);
+}
+
 /** Every hour at the given minute. */
 export function hourlyAt(minute: number, fn: () => void): () => void {
   return scheduleNext((now) => {

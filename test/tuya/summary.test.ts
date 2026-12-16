@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { silentLogger, type Logger } from '../../src/log.ts';
 import { openDb, type Db } from '../../src/store/db.ts';
 import type { PlugConfig, PlugReading } from '../../src/tuya/plug.ts';
-import { DHW_DEVICE, PlugReader, plugRows, runPlugRetention, storePlugReading } from '../../src/tuya/reader.ts';
+import { DHW_DEVICE, PlugReader, plugRows, RECIRC_DEVICE, runPlugRetention, storePlugReading } from '../../src/tuya/reader.ts';
 import { dhwDays, quarterAverages, runsAbove, summarizeDhw, type PlugRow } from '../../src/tuya/summary.ts';
 
 const T0 = 1_796_987_700; // a quarter start (1 996 653 × 900)
@@ -186,6 +186,77 @@ describe('PlugReader', () => {
     assert.ok(time.clock() <= 50_000);
     assert.equal(reader.status().failuresInARow, 1);
     assert.equal(plugRows(db, DHW_DEVICE, 0, T0 + 60).length, 0);
+  });
+
+  it('looks between the minutes and stores only the moments the load switches', async () => {
+    let powerW = 0;
+    const reader = new PlugReader(db, RECIRC_DEVICE, config, log, async () => ({ ...reading, powerW }));
+    await reader.glance(T0 - 5, 1);
+    assert.equal(plugRows(db, RECIRC_DEVICE, 0, T0).length, 0, 'nothing to compare with before the first reading');
+    await reader.tick(T0);
+    for (let t = 5; t < 60; t += 5) {
+      if (t === 25) powerW = 7.5;
+      await reader.glance(T0 + t, 1);
+    }
+    await reader.tick(T0 + 60);
+    powerW = 7.9; // another power, still on: no row
+    await reader.glance(T0 + 65, 1);
+    powerW = 0;
+    await reader.glance(T0 + 70, 1);
+    assert.deepEqual(plugRows(db, RECIRC_DEVICE, T0, T0 + 120), [
+      { ts: T0, powerW: 0 },
+      { ts: T0 + 25, powerW: 7.5 },
+      { ts: T0 + 60, powerW: 7.5 },
+      { ts: T0 + 70, powerW: 0 },
+    ]);
+    assert.deepEqual(runsAbove(plugRows(db, RECIRC_DEVICE, T0, T0 + 120), 1, T0 + 120), [{ start: T0 + 25, end: T0 + 70 }]);
+    assert.equal(reader.status().lastReadingTs, T0 + 70);
+  });
+
+  it('leaves a failed look to the next one, without counting it as a failure', async () => {
+    let fail = false;
+    const reader = new PlugReader(db, RECIRC_DEVICE, config, log, async () => {
+      if (fail) throw new Error('no answer');
+      return reading;
+    });
+    await reader.tick(T0);
+    fail = true;
+    await reader.glance(T0 + 5, 1);
+    assert.deepEqual(reader.status(), { lastReadingTs: T0, lastReading: reading, failuresInARow: 0, lastError: null });
+    assert.deepEqual(lines, []);
+  });
+
+  it('never holds two connections: the minute reading waits for a look under way', async () => {
+    const time = fakeTime();
+    let open = 0;
+    let release = () => {};
+    const reader = new PlugReader(
+      db,
+      RECIRC_DEVICE,
+      config,
+      log,
+      async () => {
+        assert.equal(++open, 1, 'one connection at a time');
+        if (time.clock() > 0) await new Promise<void>((resolve) => (release = resolve));
+        open--;
+        return reading;
+      },
+      time.sleep,
+      time.clock,
+    );
+    await reader.tick(T0);
+    time.spend(58_000);
+    const look = reader.glance(T0 + 58, 1);
+    const again = reader.glance(T0 + 59, 1); // still under way: skipped
+    const minute = reader.tick(T0 + 60);
+    time.spend(2_000);
+    release();
+    await look;
+    await again;
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    await minute;
+    assert.deepEqual(plugRows(db, RECIRC_DEVICE, T0 + 1, T0 + 120), [{ ts: T0 + 62, powerW: 485.8 }]);
   });
 
   it('deletes readings older than the retention', () => {

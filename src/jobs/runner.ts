@@ -11,7 +11,8 @@ import { downtimeBeforeStart, formatTime, type Heartbeat } from '../monitor/hear
 import type { Notifier } from '../notify/notifier.ts';
 import type { ChargingTagger } from '../solaredge/charging.ts';
 import type { SolarSync } from '../solaredge/sync.ts';
-import { runPlugRetention, type PlugReader } from '../tuya/reader.ts';
+import { GLANCE_SEC, RECIRC_DEVICE, runPlugRetention, type PlugReader } from '../tuya/reader.ts';
+import { RECIRC_ON_W } from '../tuya/summary.ts';
 import { buildDailyReport } from '../report/build.ts';
 import { anomalyLabel, formatDailyReport } from '../report/format.ts';
 import { runHourTotals } from '../report/period.ts';
@@ -23,7 +24,7 @@ import { runAnalysis, runRetention, type LowRegimeEvent } from './analysis.ts';
 import { runHourlyAggregation } from './hourly.ts';
 import { formatOffersMail, scanOffers, storeScan } from '../offers/scan.ts';
 import { fetchAreraMonths, storeRegulatedMonths, type TariffSource } from '../tariff/arera.ts';
-import { dailyAt, everyMinutes, hourlyAt, weeklyAt } from './schedule.ts';
+import { dailyAt, everyMinutes, everySeconds, hourlyAt, weeklyAt } from './schedule.ts';
 
 /** Anomalies worth an email as soon as they appear; the others go in the daily report. */
 const URGENT_ANOMALIES = new Set(['heater_on', 'controller_error']);
@@ -79,6 +80,8 @@ export class Jobs {
       // Every hour, but SolarSync updates only every SOLAREDGE_INTERVAL_MIN (credits are limited).
       hourlyAt(37, () => void this.solar()),
       everyMinutes(1, 0, () => void this.plugs()),
+      // The recirculation pump runs a few minutes: its start and stop are wanted to the second, not to the minute.
+      everySeconds(GLANCE_SEC, () => void this.recircGlance()),
       // New offers mostly start on Tuesday, Thursday or Friday at midnight; the portal's file of the day is out at 01:00.
       weeklyAt(5, 7, 30, () => void this.offers()),
       // ARERA publishes a month's regulated charges a few days after it ends: a small file, read daily.
@@ -211,6 +214,12 @@ export class Jobs {
     const now = this.now();
     if (!this.d.plugs?.length || now === null) return;
     await Promise.all(this.d.plugs.map((plug) => plug.tick(now)));
+  }
+
+  async recircGlance(): Promise<void> {
+    const plug = this.d.plugs?.find((p) => p.device === RECIRC_DEVICE);
+    const now = this.now();
+    if (plug && now !== null) await plug.glance(now, RECIRC_ON_W);
   }
 
   /** Photovoltaic quarters from the SolarEdge cloud (read only), when due. Not run at start-up. */
