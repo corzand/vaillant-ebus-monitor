@@ -16,8 +16,8 @@ import { correctGridWh, type GridCorrection } from './grid.ts';
 
 /** Bump when the recognition changes: the history is then recognised again at the next update. */
 export const CHARGING_RULES_VERSION = 1;
-/** Rewritten at each update. */
-const RECENT_SEC = 3 * 86_400;
+/** Rewritten at each update: as far back as an update can fill a hole (src/solaredge/sync.ts). */
+const RECENT_SEC = 7 * 86_400;
 /** Read before the rewritten part, so that runs and their background are seen whole. */
 const CONTEXT_SEC = 86_400;
 const META_FINGERPRINT = 'ev_charging_fingerprint';

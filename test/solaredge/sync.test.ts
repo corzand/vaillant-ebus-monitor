@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { silentLogger } from '../../src/log.ts';
 import type { Notifier } from '../../src/notify/notifier.ts';
 import { TokenFile } from '../../src/solaredge/client.ts';
-import { solarRows, SolarSync, storeQuarters } from '../../src/solaredge/sync.ts';
+import { firstGap, solarRows, SolarSync, storeQuarters } from '../../src/solaredge/sync.ts';
 import { openDb, type Db } from '../../src/store/db.ts';
 
 const NOW = Date.parse('2026-12-09T16:37:00+01:00') / 1000;
@@ -93,6 +93,54 @@ describe('SolarSync', () => {
     assert.ok(second.action === 'updated');
     assert.equal(second.from, Math.floor((NOW - 7200) / 900) * 900);
     assert.equal(second.to, NOW + 7200);
+  });
+
+  describe('after the inverter was offline', () => {
+    const Q0 = Date.parse('2026-12-01T00:00:00+01:00') / 1000;
+    const quarter = (ts: number, importWh: number | null) => ({ ts, pvWh: 0, importWh, exportWh: importWh === null ? null : 0, chargeWh: 0, dischargeWh: 0, batteryWh: 0, batterySoe: 0.5 });
+    /** Complete quarters from Q0 to `to`, without balance (as the cloud answers) in [a, b). */
+    const history = (to: number, a = 0, b = 0) => {
+      const list = [];
+      for (let ts = Q0; ts < to; ts += 900) list.push(quarter(ts, ts >= a && ts < b ? null : 100));
+      storeQuarters(db, list);
+    };
+
+    it('finds the first hole, not the start of the history nor the quarters still to come', () => {
+      assert.equal(firstGap(db, Q0, NOW), null, 'no history yet');
+      history(NOW);
+      assert.equal(firstGap(db, Q0 - 86_400, NOW), null);
+      assert.equal(firstGap(db, Q0 + 450, NOW), null, 'from inside a quarter');
+      db.exec(`DELETE FROM solar WHERE ts = ${Q0 + 5 * 900}`); // a quarter that never came
+      assert.equal(firstGap(db, Q0, NOW), Q0 + 5 * 900);
+      assert.equal(firstGap(db, Q0 + 6 * 900, NOW), null);
+    });
+
+    it('starts the update from the hole, at the same cost, and goes back to two hours once it is filled', async () => {
+      tokens.write({ accessToken: 'a', refreshToken: 'r', expiresAt: NOW + 999_999 });
+      await sync.tick(NOW);
+      const off = NOW - (NOW % 900) - 26 * 3600;
+      history(NOW, off, off + 20 * 3600);
+      const before = sync.status(NOW).callsThisMonth;
+      const second = await sync.tick(NOW + 7200);
+      assert.ok(second.action === 'updated');
+      assert.equal(second.from, off);
+      assert.equal(second.to, NOW + 7200);
+      assert.equal(sync.status(NOW).callsThisMonth - before, 3);
+      history(NOW + 7200);
+      const third = await sync.tick(NOW + 14_400);
+      assert.ok(third.action === 'updated');
+      assert.equal(third.from, Math.floor(NOW / 900) * 900);
+    });
+
+    it('gives up on a hole older than a week', async () => {
+      tokens.write({ accessToken: 'a', refreshToken: 'r', expiresAt: NOW + 999_999 });
+      await sync.tick(NOW);
+      history(NOW, NOW - 9 * 86_400, NOW - 1 * 86_400);
+      const result = await sync.tick(NOW + 7200);
+      assert.ok(result.action === 'updated' && result.to - result.from < 7 * 86_400, 'within the API limit');
+      history(NOW, Q0, Q0 + 1800);
+      assert.equal(firstGap(db, NOW - 7 * 86_400, NOW - 7200), null);
+    });
   });
 
   it('waits for the interval, unless forced', async () => {

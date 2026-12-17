@@ -63,7 +63,9 @@ const metaBudgetMail = (month: string) => `solaredge_budget_mail_${month}`;
  * Keeps the `solar` table up to date from the SolarEdge cloud: read only, no command ever goes to
  * the inverter. Runs at most every `intervalSec` and never at start-up, so restarts and deploys
  * do not spend credits. Quarters come in final some time after they end, so every update reads
- * the last two hours again; a stored value is never replaced by a missing one.
+ * the last two hours again; a stored value is never replaced by a missing one. An inverter that was
+ * offline sends its hours late: an update starts from the first hole of the last week (a request
+ * costs the same credits whatever it spans), until the hole is filled or a week old.
  */
 export class SolarSync {
   private readonly d: SolarSyncDeps;
@@ -143,7 +145,8 @@ export class SolarSync {
 
     this.setMeta(META_LAST_RUN, String(now));
     const lastTo = Number(this.meta(META_LAST_TO) ?? 0);
-    const start = Math.max(lastTo - OVERLAP_SEC, now - MAX_SPAN_SEC);
+    const recent = lastTo - OVERLAP_SEC;
+    const start = Math.max(Math.min(recent, firstGap(this.d.db, now - MAX_SPAN_SEC, recent) ?? recent), now - MAX_SPAN_SEC);
     const to = Math.min(start + MAX_SPAN_SEC, now);
     const from = Math.floor(start / QUARTER) * QUARTER;
     try {
@@ -222,6 +225,22 @@ export function recordSolarCall(db: Db, now: UnixSeconds): void {
   db.prepare(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`).run(
     metaCalls(localDate(now).slice(0, 7)),
   );
+}
+
+/**
+ * First quarter of [from, to) without a complete balance (production, grid and battery), or null. The
+ * quarters before the oldest complete one are not a hole: the history simply starts there.
+ */
+export function firstGap(db: Db, from: UnixSeconds, to: UnixSeconds): UnixSeconds | null {
+  const complete = 'pv_wh IS NOT NULL AND import_wh IS NOT NULL AND export_wh IS NOT NULL AND charge_wh IS NOT NULL AND discharge_wh IS NOT NULL';
+  const first = (db.prepare(`SELECT MIN(ts) AS ts FROM solar WHERE ${complete}`).get() as { ts: number | null }).ts;
+  if (first === null) return null;
+  let expected = Math.max(first, Math.ceil(from / QUARTER) * QUARTER);
+  for (const { ts } of db.prepare(`SELECT ts FROM solar WHERE ts >= ? AND ts < ? AND ${complete} ORDER BY ts`).all(expected, to) as { ts: number }[]) {
+    if (ts !== expected) return expected;
+    expected += QUARTER;
+  }
+  return expected + QUARTER <= to ? expected : null;
 }
 
 export function solarCallsThisMonth(db: Db, now: UnixSeconds): number {
