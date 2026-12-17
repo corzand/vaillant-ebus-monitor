@@ -1,9 +1,10 @@
 # Ripristino da zero (microSD guasta o Pi da rifare)
 
-La microSD contiene solo cose ricostruibili:
-- **codice e configurazione** sono su GitHub;
+Che cosa si recupera, e da dove:
+- **il codice** è su GitHub;
 - **i dati** sono replicati di continuo su Backblaze B2 da Litestream: si perdono al massimo gli ultimi minuti;
-- **lo stick eBUS** ha firmware e impostazioni nella **sua** memoria: un guasto della microSD non lo tocca.
+- **lo stick eBUS** ha firmware e impostazioni nella **sua** memoria: un guasto della microSD non lo tocca;
+- **la configurazione del Pi non è nella replica:** il `.env`, le credenziali del tunnel (`cloudflared/`) e ogni altro servizio aggiunto a mano. Tienine una copia cifrata fuori dal Pi e aggiornala quando cambiano.
 
 ## Procedura
 
@@ -20,9 +21,12 @@ La microSD contiene solo cose ricostruibili:
 
    ```sh
    cd ~/pdc-monitor
-   docker compose run --rm litestream restore -if-replica-exists /data/pdc-monitor.db
+   docker compose run --rm litestream restore /data/pdc-monitor.db
    ls -la data/                       # deve comparire pdc-monitor.db
    ```
+
+   - **Se il comando dà errore, non avviare l'app.** Con un database vuoto l'app non sa che le prove sulla centralina sono già state fatte: con `RESTART_TEST=on` o `MODULATION_TEST=on` nel `.env` potrebbe ricominciarle e scrivere sul bus. Se le prove sono finite, togli le due righe dal `.env`.
+   - **Il vecchio Pi deve essere spento** prima dell'avvio: due Pi che scrivono sulla stessa replica la rovinano.
 
 7. **Avvio:** `docker compose up -d`, poi il passo 4 di `docs/deploy.md` (timer degli aggiornamenti).
 8. **Verifica:** sulla dashboard lo storico deve esserci; `/health` torna 200 entro qualche minuto se lo stick è sul bus.
