@@ -273,6 +273,19 @@ describe('RecircController', () => {
     assert.equal(controller(T0 + 86_400).status(T0 + 86_400).pipeTemp, null);
   });
 
+  it('outside the hours, motion does not start the pump and is not recorded', async () => {
+    const c = controller();
+    await c.update(ON, T0 - 3600);
+    const night = T0 + 6.5 * 3600; // 23:30 in Italy
+    await c.reading(night - 600, 20);
+    await c.motion(night);
+    assert.deepEqual(plug.commands, []);
+    assert.deepEqual(events('recirc_skip'), []);
+    await c.update({ ...ON, fromMin: 0, toMin: 0 }, night + 10);
+    await c.motion(night + 20);
+    assert.deepEqual(plug.commands, [true]);
+  });
+
   it('ends its run when the app stops', async () => {
     const c = controller();
     await c.update(ON, T0 - 3600);

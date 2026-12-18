@@ -1,6 +1,21 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedKeys, describeSettings, FIELDS, fromForm, limitOf, settingValue, stopLabel, toForm, type RecircSettings } from '../../web/src/recirc-view.ts';
+import {
+  changedKeys,
+  clockOf,
+  describeSettings,
+  FIELDS,
+  fromForm,
+  fromHours,
+  hoursLabel,
+  limitOf,
+  minuteOf,
+  settingValue,
+  stopLabel,
+  toForm,
+  toHours,
+  type RecircSettings,
+} from '../../web/src/recirc-view.ts';
 import { DEFAULT_SETTINGS, LIMITS } from '../../src/recirc/settings.ts';
 import { contextOf, inFilter } from '../../web/src/events-view.ts';
 
@@ -8,7 +23,7 @@ const NOW = 1_797_436_800;
 
 describe('recirculation routine in the dashboard', () => {
   it('has a field for every rule of the app', () => {
-    assert.deepEqual(FIELDS.map((f) => f.key).sort(), Object.keys(LIMITS).sort());
+    assert.deepEqual([...FIELDS.map((f) => f.key), 'fromMin', 'toMin'].sort(), Object.keys(LIMITS).sort());
   });
 
   it('shows minutes where the app keeps seconds, and back in whole seconds', () => {
@@ -39,7 +54,27 @@ describe('recirculation routine in the dashboard', () => {
     assert.deepEqual(changedKeys({ ...a, maxSec: 240, rises: 3 }, a), ['rises', 'maxSec']);
   });
 
+  it('shows the hours as times, all day as a tick, and back in minutes of the day', () => {
+    const defaults = { fromMin: 360, toMin: 1380 };
+    assert.deepEqual(toHours(defaults, defaults), { from: '06:00', to: '23:00', allDay: false });
+    assert.deepEqual(toHours({ fromMin: 0, toMin: 0 }, defaults), { from: '06:00', to: '23:00', allDay: true });
+    assert.deepEqual(fromHours({ from: '06:30', to: '23:00', allDay: false }), { fromMin: 390, toMin: 1380 });
+    assert.deepEqual(fromHours({ from: '22:00', to: '06:00', allDay: false }), { fromMin: 1320, toMin: 360 });
+    assert.deepEqual(fromHours({ from: '06:30', to: '23:00', allDay: true }), { fromMin: 0, toMin: 0 });
+    assert.deepEqual(fromHours({ from: '07:00', to: '07:00', allDay: false }), { fromMin: null, toMin: null }, 'all day is the tick');
+    assert.deepEqual(fromHours({ from: '', to: '23:00', allDay: false }), { fromMin: null, toMin: 1380 });
+    assert.equal(minuteOf('24:00'), null);
+    assert.equal(minuteOf('7:05'), 425);
+    assert.equal(clockOf(425), '07:05');
+    assert.equal(hoursLabel(360, 1380), 'dalle 06:00 alle 23:00');
+    assert.equal(hoursLabel(0, 0), 'a tutte le ore');
+  });
+
   it('describes its events', () => {
+    assert.equal(
+      describeSettings({ from: { fromMin: 360, toMin: 1380 }, to: { fromMin: 0, toMin: 0 } }),
+      'Routine del ricircolo: orario dalle 06:00 alle 23:00 → a tutte le ore',
+    );
     assert.equal(describeSettings({ from: { enabled: false }, to: { enabled: true } }), 'Routine del ricircolo attivata');
     assert.equal(describeSettings({ from: { enabled: true }, to: { enabled: false } }), 'Routine del ricircolo spenta');
     assert.equal(

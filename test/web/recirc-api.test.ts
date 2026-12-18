@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Acquisition } from '../../src/acquisition/acquisition.ts';
+import { homeOffsetSec } from '../../src/analytics/time.ts';
 import { TimeKeeper } from '../../src/acquisition/time-keeper.ts';
 import type { Catalog } from '../../src/catalog/types.ts';
 import { RecircController } from '../../src/control/recirc.ts';
@@ -20,10 +21,17 @@ import { createWebServer } from '../../src/web/server.ts';
 
 const CATALOG: Catalog = {};
 const NOW = Math.floor(Date.now() / 1000);
+/** The last noon (home time) at least 3 hours ago: within the routine's hours whenever the tests run. */
+const NOON = (() => {
+  const local = NOW + homeOffsetSec(NOW);
+  let noon = local - (local % 86_400) + 12 * 3600 - homeOffsetSec(NOW);
+  if (noon > NOW - 3 * 3600) noon -= 86_400;
+  return noon;
+})();
 
-/** Two hours ago, a cold pipe and the old routine: 5 minutes on at a motion, the pipe rising after 3. */
+/** At noon, a cold pipe and the old routine: 5 minutes on at a motion, the pipe rising after 3. */
 function history(db: Db): void {
-  const start = NOW - 2 * 3600;
+  const start = NOON;
   storePipeTemp(db, start - 600, 25);
   storeMotion(db, start);
   // The plug is read every minute.
@@ -32,6 +40,8 @@ function history(db: Db): void {
   storePlugReading(db, RECIRC_DEVICE, start + 300, { powerW: 0, voltageV: 230, currentA: 0 });
   // An hour later, a motion with the pipe still at 30 °C.
   storeMotion(db, start + 3600);
+  // At 23:30 (home time; noon's offset holds that evening), a motion outside the routine's hours.
+  storeMotion(db, start + 11.5 * 3600 < NOW ? start + 11.5 * 3600 : start - 12.5 * 3600);
 }
 
 async function serve(db: Db, recircControl?: RecircController): Promise<{ server: Server; base: string }> {
@@ -140,6 +150,11 @@ describe('recirculation routine API', () => {
     // Below 31 °C, the second motion starts it too (and the pipe never rises after: the longest run).
     assert.equal(r.body.proposed.runs, 2);
     assert.equal(r.body.proposed.skipped, 0);
+    // The motion at 23:30 starts nothing: outside the hours; with all day, it does.
+    assert.equal(r.body.current.offHours, 1);
+    const allDay = await post('/api/recirc/simulate', { startBelow: 31, fromMin: 0, toMin: 0 });
+    assert.equal(allDay.body.proposed.offHours, 0);
+    assert.equal(allDay.body.proposed.runs, 3);
     const bad = await post('/api/recirc/simulate', { rises: 9 });
     assert.equal(bad.status, 400);
   });

@@ -12,9 +12,14 @@ export interface RecircSettings {
   minPauseSec: number;
   probeStaleSec: number;
   fallbackSec: number;
+  /** Minutes of the day (local time): motion starts the pump only in between; equal: all day. */
+  fromMin: number;
+  toMin: number;
 }
 
-export type RuleKey = Exclude<keyof RecircSettings, 'enabled'>;
+/** The rules the form shows as numbers (the hours have their own fields). */
+export type RuleKey = Exclude<keyof RecircSettings, 'enabled' | 'fromMin' | 'toMin'>;
+export type LimitKey = Exclude<keyof RecircSettings, 'enabled'>;
 
 export interface RecircStatus {
   enabled: boolean;
@@ -29,7 +34,7 @@ export interface RecircAnswer {
   available: boolean;
   settings: RecircSettings;
   defaults: RecircSettings;
-  limits: Record<RuleKey, [number, number]>;
+  limits: Record<LimitKey, [number, number]>;
   status: RecircStatus | null;
 }
 
@@ -38,6 +43,8 @@ export interface SimulatedTotals {
   minutes: number;
   /** Motions with the pipe already warm: no start. */
   skipped: number;
+  /** Motions outside the hours. */
+  offHours: number;
   real: { runs: number; minutes: number };
   motions: 'sensor' | 'real runs';
 }
@@ -87,12 +94,48 @@ export function fromForm(form: Record<RuleKey, number | null | undefined>): Reco
 }
 
 /** A limit in the form's units. */
-export const limitOf = (f: Field, limits: Record<RuleKey, [number, number]>): [number, number] => [limits[f.key][0] / f.scale, limits[f.key][1] / f.scale];
+export const limitOf = (f: Field, limits: Record<LimitKey, [number, number]>): [number, number] => [limits[f.key][0] / f.scale, limits[f.key][1] / f.scale];
 
-/** The fields whose value differs. */
-export function changedKeys(a: Record<RuleKey, number | null>, b: Record<RuleKey, number | null>): RuleKey[] {
-  return FIELDS.map((f) => f.key).filter((k) => a[k] !== b[k]);
+/** The keys whose value differs, in the order of `a`. */
+export function changedKeys<K extends string>(a: Record<K, number | null>, b: Record<K, number | null>): K[] {
+  return (Object.keys(a) as K[]).filter((k) => a[k] !== b[k]);
 }
+
+/** The hours as the form shows them. */
+export interface HoursForm {
+  from: string;
+  to: string;
+  allDay: boolean;
+}
+
+/** A minute of the day as HH:MM. */
+export const clockOf = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+
+/** HH:MM as a minute of the day; null if it is not a time. */
+export function minuteOf(time: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(time.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  return h < 24 && min < 60 ? h * 60 + min : null;
+}
+
+export function toHours(s: Pick<RecircSettings, 'fromMin' | 'toMin'>, defaults: Pick<RecircSettings, 'fromMin' | 'toMin'>): HoursForm {
+  // All day keeps the default hours in the fields, ready if it is unticked.
+  const shown = s.fromMin === s.toMin ? defaults : s;
+  return { from: clockOf(shown.fromMin), to: clockOf(shown.toMin), allDay: s.fromMin === s.toMin };
+}
+
+/** The hours in the app's units; null where a time is missing, and both null for the same time twice. */
+export function fromHours(h: HoursForm): { fromMin: number | null; toMin: number | null } {
+  if (h.allDay) return { fromMin: 0, toMin: 0 };
+  const fromMin = minuteOf(h.from);
+  const toMin = minuteOf(h.to);
+  return fromMin !== null && fromMin === toMin ? { fromMin: null, toMin: null } : { fromMin, toMin };
+}
+
+/** The hours in words. */
+export const hoursLabel = (fromMin: number, toMin: number) => (fromMin === toMin ? 'a tutte le ore' : `dalle ${clockOf(fromMin)} alle ${clockOf(toMin)}`);
 
 /** Why a run of the routine ended (event recirc_auto, data.stop). */
 export function stopLabel(stop: string): string {
@@ -115,6 +158,7 @@ export function stopLabel(stop: string): string {
 /** A value of the routine with its unit, as the events show it. */
 export function settingValue(key: string, value: unknown): string {
   if (key === 'enabled') return value ? 'attiva' : 'spenta';
+  if ((key === 'fromMin' || key === 'toMin') && typeof value === 'number') return clockOf(value);
   const f = FIELDS.find((x) => x.key === key);
   if (!f || typeof value !== 'number') return String(value);
   const shown = (value / f.scale).toLocaleString('it-IT', { maximumFractionDigits: 1 });
@@ -127,7 +171,9 @@ export function describeSettings(data: Record<string, unknown>): string {
   const to = (data['to'] ?? {}) as Record<string, unknown>;
   const keys = Object.keys(to);
   if (keys.length === 1 && keys[0] === 'enabled') return `Routine del ricircolo ${to['enabled'] ? 'attivata' : 'spenta'}`;
-  const parts = keys.map((k) => {
+  const hours = (s: Record<string, unknown>) => (typeof s['fromMin'] === 'number' && typeof s['toMin'] === 'number' ? hoursLabel(s['fromMin'], s['toMin']) : '?');
+  const parts = keys.filter((k) => k !== 'toMin').map((k) => {
+    if (k === 'fromMin') return `orario ${hours(from)} → ${hours(to)}`;
     const name = k === 'enabled' ? 'routine' : (FIELDS.find((f) => f.key === k)?.label.toLowerCase() ?? k);
     return `${name} ${settingValue(k, from[k])} → ${settingValue(k, to[k])}`;
   });

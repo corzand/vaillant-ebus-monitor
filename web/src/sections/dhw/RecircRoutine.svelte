@@ -5,9 +5,13 @@
     changedKeys,
     FIELDS,
     fromForm,
+    fromHours,
+    hoursLabel,
     limitOf,
     toForm,
+    toHours,
     type Field,
+    type HoursForm,
     type RecircAnswer,
     type RecircPreview,
     type RuleKey,
@@ -24,6 +28,7 @@
   let error = $state<string | null>(null);
   /** In the form's units; undefined while a field is empty. */
   let form = $state<Record<RuleKey, number | null | undefined> | null>(null);
+  let hours = $state<HoursForm | null>(null);
   let preview = $state<{ for: string; answer: RecircPreview } | null>(null);
   let busy = $state(false);
   let notice = $state<string | null>(null);
@@ -32,7 +37,10 @@
     try {
       const next = await api<RecircAnswer>('/api/recirc');
       answer = next;
-      if (resetForm || !form) form = toForm(next.settings);
+      if (resetForm || !form || !hours) {
+        form = toForm(next.settings);
+        hours = toHours(next.settings, next.defaults);
+      }
       error = null;
     } catch (err) {
       error = (err as Error).message;
@@ -51,11 +59,23 @@
     const [min, max] = limitOf(f, answer.limits);
     return v >= min && v <= max && (f.key !== 'rises' || Number.isInteger(v));
   };
-  const proposed = $derived(form ? fromForm(form) : null);
-  const allValid = $derived(Boolean(form && FIELDS.every((f) => valid(f, form![f.key]))));
-  const saved = $derived(answer ? fromForm(toForm(answer.settings)) : null);
+  const proposedHours = $derived(hours ? fromHours(hours) : null);
+  const hoursValid = $derived(Boolean(proposedHours && proposedHours.fromMin !== null && proposedHours.toMin !== null));
+  const proposed = $derived(form && proposedHours ? { ...fromForm(form), ...proposedHours } : null);
+  const allValid = $derived(Boolean(form && FIELDS.every((f) => valid(f, form![f.key])) && hoursValid));
+  /** The settings in the same shape as the form's. */
+  const asForm = (x: RecircAnswer['settings']) => ({ ...fromForm(toForm(x)), fromMin: x.fromMin, toMin: x.toMin });
+  const saved = $derived(answer ? asForm(answer.settings) : null);
   const changed = $derived(proposed && saved ? changedKeys(proposed, saved) : []);
-  const isDefault = $derived(Boolean(answer && proposed && changedKeys(proposed, fromForm(toForm(answer.defaults))).length === 0));
+  const isDefault = $derived(Boolean(answer && proposed && changedKeys(proposed, asForm(answer.defaults)).length === 0));
+  /** Now outside the hours (the browser's clock is the home's). */
+  const offHoursNow = $derived.by(() => {
+    const st = answer?.settings;
+    if (!st || st.fromMin === st.toMin) return false;
+    const d = new Date();
+    const m = d.getHours() * 60 + d.getMinutes();
+    return st.fromMin < st.toMin ? m < st.fromMin || m >= st.toMin : m < st.fromMin && m >= st.toMin;
+  });
   const shownPreview = $derived(preview && proposed && preview.for === JSON.stringify(proposed) ? preview.answer : null);
   const s = $derived(answer?.status ?? null);
 
@@ -116,7 +136,9 @@
         <Card
           label="Routine automatica"
           value={answer.settings.enabled ? 'attiva' : 'spenta'}
-          sub={answer.settings.enabled ? 'accende la pompa con il movimento in bagno' : 'la pompa non viene comandata'}
+          sub={answer.settings.enabled
+            ? `col movimento in bagno, ${hoursLabel(answer.settings.fromMin, answer.settings.toMin)}${offHoursNow ? ' (ora è fuori orario)' : ''}`
+            : 'la pompa non viene comandata'}
           tone={answer.settings.enabled ? 'on' : undefined}
         />
         {#if s}
@@ -158,6 +180,17 @@
     {/if}
 
     <form class="rules" onsubmit={save}>
+      {#if hours}
+        <fieldset class="rule hours">
+          <legend class="name">Orario in cui il movimento la accende</legend>
+          <span class="value">
+            <label class="unit">dalle <input type="time" step="900" bind:value={hours.from} disabled={hours.allDay} aria-invalid={!hours.allDay && !hoursValid} /></label>
+            <label class="unit">alle <input type="time" step="900" bind:value={hours.to} disabled={hours.allDay} aria-invalid={!hours.allDay && !hoursValid} /></label>
+          </span>
+          <label class="unit check"><input type="checkbox" bind:checked={hours.allDay} /> tutto il giorno</label>
+          <span class="hint">Fuori orario il movimento non la accende; una corsa già partita finisce normalmente. L’orario può passare la mezzanotte.</span>
+        </fieldset>
+      {/if}
       {#each FIELDS as f (f.key)}
         {@const [min, max] = limitOf(f, answer.limits)}
         {@const ok = valid(f, form[f.key])}
@@ -173,9 +206,9 @@
       <div class="actions">
         <button type="button" disabled={busy || !allValid} onclick={runPreview}>Anteprima sulle ultime {PREVIEW_HOURS} ore</button>
         <button type="submit" class="on" disabled={busy || !allValid || changed.length === 0 || !answer.available}>Salva le regole</button>
-        <button type="button" disabled={busy || isDefault} onclick={() => answer && (form = toForm(answer.defaults))}>Valori iniziali</button>
+        <button type="button" disabled={busy || isDefault} onclick={() => answer && ((form = toForm(answer.defaults)), (hours = toHours(answer.defaults, answer.defaults)))}>Valori iniziali</button>
         {#if changed.length > 0}
-          <button type="button" disabled={busy} onclick={() => answer && (form = toForm(answer.settings))}>Annulla le modifiche</button>
+          <button type="button" disabled={busy} onclick={() => answer && ((form = toForm(answer.settings)), (hours = toHours(answer.settings, answer.defaults)))}>Annulla le modifiche</button>
         {/if}
       </div>
     </form>
@@ -198,7 +231,9 @@
         </table>
       </div>
       <p class="hint">
-        “Tubo caldo”: movimenti in bagno con il tubo già caldo, per cui la pompa non parte.{p.proposed.motions === 'real runs'
+        “Tubo caldo”: movimenti in bagno con il tubo già caldo, per cui la pompa non parte.{p.proposed.offHours > 0 || p.current.offHours > 0
+          ? ` Movimenti fuori orario: ${p.current.offHours} con le regole salvate, ${p.proposed.offHours} con queste.`
+          : ''}{p.proposed.motions === 'real runs'
           ? ' I movimenti del sensore non sono ancora registrati: al loro posto valgono le partenze vere della pompa.'
           : ''}
       </p>
@@ -263,6 +298,28 @@
     border-radius: 8px;
     background: var(--bg);
     color: var(--text);
+  }
+
+  .value input[type='time'] {
+    width: auto;
+  }
+
+  .hours {
+    grid-column: 1 / -1;
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+
+  .hours .value {
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .value input[aria-invalid='true'] {

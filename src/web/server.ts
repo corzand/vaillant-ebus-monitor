@@ -243,7 +243,7 @@ export function createWebServer(deps: WebDeps): Server {
       const from = to - hours * 3600;
       const sum = (rules: typeof current) => {
         const s = simulate(deps.db, from, to, rulesOf(rules));
-        return { runs: s.runs.length, minutes: s.runs.reduce((a, r) => a + r.stop - r.start, 0) / 60, skipped: s.skipped.filter((k) => k.reason === 'warm').length, real: { runs: s.real.length, minutes: s.real.reduce((a, r) => a + r.end - r.start, 0) / 60 }, motions: s.motionsUsed };
+        return { runs: s.runs.length, minutes: s.runs.reduce((a, r) => a + r.stop - r.start, 0) / 60, skipped: s.skipped.filter((k) => k.reason === 'warm').length, offHours: s.skipped.filter((k) => k.reason === 'hours').length, real: { runs: s.real.length, minutes: s.real.reduce((a, r) => a + r.end - r.start, 0) / 60 }, motions: s.motionsUsed };
       };
       return { hours, current: sum(current), proposed: sum(checked.settings) };
     },

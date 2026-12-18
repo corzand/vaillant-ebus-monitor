@@ -25,7 +25,14 @@ export const LIMITS: Record<keyof RecircRules, [number, number]> = {
   minPauseSec: [0, 3600],
   probeStaleSec: [1800, 3 * 3600],
   fallbackSec: [60, 480],
+  fromMin: [0, 1439],
+  toMin: [0, 1439],
 };
+
+/** Whole numbers only. */
+const WHOLE: readonly (keyof RecircRules)[] = ['rises', 'fromMin', 'toMin'];
+/** Saved together: one of them alone does not say what the hours are. */
+const HOURS: readonly (keyof RecircSettings)[] = ['fromMin', 'toMin'];
 
 /** The names the dashboard gives them, for the errors. */
 const NAMES: Record<keyof RecircRules, string> = {
@@ -36,6 +43,8 @@ const NAMES: Record<keyof RecircRules, string> = {
   minPauseSec: 'Pausa minima (s)',
   probeStaleSec: 'Sonda muta dopo (s)',
   fallbackSec: 'Senza sonda accesa per (s)',
+  fromMin: 'Dalle (minuto del giorno)',
+  toMin: 'Alle (minuto del giorno)',
 };
 
 const META_KEY = 'recirc_settings';
@@ -55,7 +64,7 @@ export function validateSettings(input: unknown): { settings: RecircSettings } |
   for (const [key, [min, max]] of Object.entries(LIMITS)) {
     const value = raw[key] ?? DEFAULT_SETTINGS[key as keyof RecircRules];
     if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) errors.push(`${NAMES[key as keyof RecircRules]}: tra ${min} e ${max}`);
-    else if (key === 'rises' && !Number.isInteger(value)) errors.push(`${NAMES.rises}: un numero intero`);
+    else if (WHOLE.includes(key as keyof RecircRules) && !Number.isInteger(value)) errors.push(`${NAMES[key as keyof RecircRules]}: un numero intero`);
     else out[key] = value;
   }
   const enabled = raw['enabled'] ?? DEFAULT_SETTINGS.enabled;
@@ -70,7 +79,8 @@ export function saveSettings(db: Db, next: RecircSettings, now: UnixSeconds): { 
   const changed = (Object.keys(next) as (keyof RecircSettings)[]).filter((k) => next[k] !== before[k]);
   if (changed.length === 0) return { changed };
   db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(META_KEY, JSON.stringify(next));
-  insertEvent(db, 'recirc_settings', now, { from: Object.fromEntries(changed.map((k) => [k, before[k]])), to: Object.fromEntries(changed.map((k) => [k, next[k]])) });
+  const recorded = changed.some((k) => HOURS.includes(k)) ? [...changed.filter((k) => !HOURS.includes(k)), ...HOURS] : changed;
+  insertEvent(db, 'recirc_settings', now, { from: Object.fromEntries(recorded.map((k) => [k, before[k]])), to: Object.fromEntries(recorded.map((k) => [k, next[k]])) });
   return { changed };
 }
 

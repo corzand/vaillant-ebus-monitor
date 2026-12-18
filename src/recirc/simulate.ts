@@ -77,7 +77,7 @@ function report(s: Simulation): string {
     '',
     ...Object.entries(
       s.skipped.reduce<Record<string, number>>((acc, k) => ((acc[k.reason] = (acc[k.reason] ?? 0) + 1), acc), {}),
-    ).map(([reason, n]) => `movimenti senza accensione, ${reason === 'warm' ? 'tubo già caldo' : reason === 'pause' ? 'pausa dopo un\'accensione' : 'pompa già accesa'}: ${n}`),
+    ).map(([reason, n]) => `movimenti senza accensione, ${reason === 'warm' ? 'tubo già caldo' : reason === 'pause' ? 'pausa dopo un\'accensione' : reason === 'hours' ? 'fuori orario' : 'pompa già accesa'}: ${n}`),
   ];
   return lines.join('\n');
 }

@@ -53,6 +53,15 @@ describe('recirculation settings', () => {
     assert.deepEqual(events[0]!.data, { from: { maxSec: 300, enabled: false }, to: { maxSec: 240, enabled: true } });
   });
 
+  it('record the hours together, and take whole minutes of the day only', () => {
+    saveSettings(db, { ...DEFAULT_SETTINGS, toMin: 22 * 60 }, T0);
+    const events = listEvents(db, 0, T0 + 3600, ['recirc_settings']);
+    assert.deepEqual(events[0]!.data, { from: { fromMin: 360, toMin: 1380 }, to: { fromMin: 360, toMin: 1320 } });
+    assert.deepEqual(validateSettings({ fromMin: 360.5 }), { errors: ['Dalle (minuto del giorno): un numero intero'] });
+    assert.deepEqual(validateSettings({ toMin: 1440 }), { errors: ['Alle (minuto del giorno): tra 0 e 1439'] });
+    assert.deepEqual(validateSettings({ fromMin: 0, toMin: 0 }), { settings: { ...DEFAULT_SETTINGS, fromMin: 0, toMin: 0 } });
+  });
+
   it('a stored value no longer allowed falls back to the defaults, routine off', () => {
     db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('recirc_settings', JSON.stringify({ ...DEFAULT_SETTINGS, enabled: true, maxSec: 3600 }));
     assert.deepEqual(loadSettings(db), DEFAULT_SETTINGS);

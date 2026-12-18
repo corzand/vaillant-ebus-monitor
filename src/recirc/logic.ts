@@ -1,3 +1,4 @@
+import { homeOffsetSec } from '../analytics/time.ts';
 import type { UnixSeconds } from '../analytics/types.ts';
 
 /**
@@ -27,6 +28,12 @@ export interface RecircRules {
   probeStaleSec: number;
   /** Without a probe, the pump runs this long, as the old routine did. */
   fallbackSec: number;
+  /**
+   * Motion starts the pump only from this minute of the day (home's local time) to this one, which
+   * may be past midnight; the same minute for both: all day.
+   */
+  fromMin: number;
+  toMin: number;
 }
 
 export const DEFAULT_RULES: RecircRules = {
@@ -37,11 +44,20 @@ export const DEFAULT_RULES: RecircRules = {
   minPauseSec: 600,
   probeStaleSec: 75 * 60,
   fallbackSec: 240,
+  fromMin: 6 * 60,
+  toMin: 23 * 60,
 };
+
+/** Whether `ts` falls in the hours from `fromMin` to `toMin` (local time; equal: all day). */
+export function inHours(ts: UnixSeconds, fromMin: number, toMin: number): boolean {
+  if (fromMin === toMin) return true;
+  const minute = Math.floor((((ts + homeOffsetSec(ts)) % 86_400) + 86_400) % 86_400 / 60);
+  return fromMin < toMin ? minute >= fromMin && minute < toMin : minute >= fromMin || minute < toMin;
+}
 
 export type StartReason = 'cold' | 'no_probe';
 export type StopReason = 'rising' | 'max';
-export type SkipReason = 'warm' | 'pause' | 'running';
+export type SkipReason = 'warm' | 'pause' | 'running' | 'hours';
 
 export type Decision =
   | { action: 'start'; reason: StartReason; temp: number | null }
@@ -87,6 +103,7 @@ export class RecircLogic {
   motion(now: UnixSeconds): Decision {
     const temp = this.pipeTemp(now);
     if (this.run) return { action: 'skip', reason: 'running', temp };
+    if (!inHours(now, this.rules.fromMin, this.rules.toMin)) return { action: 'skip', reason: 'hours', temp };
     if (now - this.lastStop < this.rules.minPauseSec) return { action: 'skip', reason: 'pause', temp };
     if (temp !== null && temp >= this.rules.startBelow) return { action: 'skip', reason: 'warm', temp };
     this.run = { start: now, prev: temp, ups: 0, withProbe: temp !== null };
