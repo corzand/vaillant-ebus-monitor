@@ -48,8 +48,8 @@ export class RecircAlert {
       this.log('warn', 'recirculation pump on too long', { since: current.start });
       await this.notifier.send(
         `ricircolo acceso da ${Math.round((latest.ts + 60 - current.start) / 60)} minuti`,
-        `La pompa di ricircolo dell'acqua calda è accesa dalle ${formatTime(current.start)}, più dei 5 minuti della routine Alexa.\n` +
-          "L'app non la spegne: controlla la routine o spegnila dall'app della presa. Ti scrivo di nuovo quando si spegne.",
+        `La pompa di ricircolo dell'acqua calda è accesa dalle ${formatTime(current.start)}, ben oltre i pochi minuti di una routine.\n` +
+          "Se la routine del ricircolo è attiva, il Pi prova già a spegnerla; altrimenti controlla l'automazione che la accende o spegnila dall'app della presa. Ti scrivo di nuovo quando si spegne.",
       );
       return { action: 'alerted', start: current.start };
     }

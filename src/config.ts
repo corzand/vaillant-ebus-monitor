@@ -63,6 +63,11 @@ export interface Config {
    */
   recirc: RecircInputsConfig | undefined;
   /**
+   * RECIRC_CONTROL=on: the recirculation routine may switch the pump's plug (src/control/recirc.ts),
+   * when it is also turned on in the dashboard. Needs RECIRC_PROBE_TOPIC and TUYA_RECIRC_*.
+   */
+  recircControl: boolean;
+  /**
    * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
    * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
    * Unset = not recognised.
@@ -128,6 +133,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...optional('recirc', plugConfig(env, 'TUYA_RECIRC')),
     },
     recirc: recircConfig(env),
+    recircControl: recircControl(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
     resident: residentConfig(env),
@@ -264,6 +270,16 @@ function plugConfig(env: NodeJS.ProcessEnv, prefix: string): PlugConfig | undefi
   if (!host || !deviceId || !localKey) throw new Error(`${prefix}_HOST, ${prefix}_ID and ${prefix}_KEY go together`);
   if (Buffer.byteLength(localKey) !== 16) throw new Error(`${prefix}_KEY must be 16 characters`);
   return { host, port: int(env, `${prefix}_PORT`, 6668), deviceId, localKey, timeoutMs: int(env, `${prefix}_TIMEOUT_MS`, 3000) };
+}
+
+function recircControl(env: NodeJS.ProcessEnv): boolean {
+  if (env['RECIRC_CONTROL'] !== 'on') return false;
+  if (!env['RECIRC_PROBE_TOPIC'] || !env['TUYA_RECIRC_HOST']) throw new Error('RECIRC_CONTROL=on needs RECIRC_PROBE_TOPIC and TUYA_RECIRC_*');
+  // The water heater's plug must never be the one switched.
+  if (env['TUYA_RECIRC_ID'] === env['TUYA_DHW_ID'] || env['TUYA_RECIRC_HOST'] === env['TUYA_DHW_HOST']) {
+    throw new Error('RECIRC_CONTROL=on: TUYA_RECIRC_* must be a different plug from TUYA_DHW_*');
+  }
+  return true;
 }
 
 function recircConfig(env: NodeJS.ProcessEnv): RecircInputsConfig | undefined {

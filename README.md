@@ -19,17 +19,18 @@ Monitoraggio di una pompa di calore **Vaillant aroTHERM** con centralina **multi
 - **Fotovoltaico (facoltativo):** produzione, scambio con la rete e batterie di un impianto SolarEdge, a quarti d'ora, dall'API cloud in sola lettura ([`src/solaredge/`](src/solaredge/), impostazioni in [`deploy/.env.example`](deploy/.env.example)). Ne ricava il consumo della casa.
 - **Stanze:** strumenti per leggere in ascolto passivo il bus RS485 dei termostati Eurotherm Smartcomfort ([`docs/eurotherm.md`](docs/eurotherm.md)).
 
-## Sola lettura, con tre eccezioni da attivare a mano
+## Sola lettura, con quattro eccezioni da attivare a mano
 
-L'app legge l'API HTTP di ebusd solo con `GET` e non pubblica mai su MQTT. Le uniche scritture sulla centralina stanno in [`src/control/`](src/control/) e sono spente finché non le attivi nel `.env`:
+L'app legge l'API HTTP di ebusd solo con `GET` e non pubblica mai su MQTT. Le uniche scritture stanno in [`src/control/`](src/control/) e sono spente finché non le attivi nel `.env`:
 
 | Variabile | Cosa scrive |
 |---|---|
 | `CLOCK_SYNC=on` | data e ora della VRC 700 dopo un'interruzione di corrente (la centralina non ha batteria) |
 | `RESTART_TEST=on` | una prova a tempo del modo operativo della ZONE 1 (Spento ↔ Giorno) |
 | `MODULATION_TEST=on` | una prova di 4 giorni di curva, temperatura giorno e attivazione ambiente, poi il ritorno ai valori di prima |
+| `RECIRC_CONTROL=on` | fuori dal bus: l'interruttore della presa Tuya della pompa di ricircolo dell'acqua calda (`TUYA_RECIRC_*`), e nient'altro. Serve anche accendere la routine dalla dashboard (Acqua calda), dove si cambiano le regole |
 
-Ogni scrittore accetta solo i propri comandi esatti e rilegge dopo ogni scrittura. Le ultime due erano prove fatte su un impianto preciso, con i suoi valori di partenza: leggi il codice prima di attivarle sul tuo. Scrivere sulla centralina è a tuo rischio.
+Ogni scrittore accetta solo i propri comandi esatti e controlla l'esito di ogni scrittura. Le ultime due erano prove fatte su un impianto preciso, con i suoi valori di partenza: leggi il codice prima di attivarle sul tuo. Scrivere sulla centralina è a tuo rischio.
 
 ## Provarla senza impianto
 

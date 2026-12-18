@@ -56,13 +56,22 @@ interface Run {
 }
 
 export class RecircLogic {
-  readonly rules: RecircRules;
+  private current: RecircRules;
   private run: Run | null = null;
   private lastStop = -Infinity;
   private probe: { ts: UnixSeconds; temp: number } | null = null;
 
   constructor(rules: RecircRules = DEFAULT_RULES) {
-    this.rules = rules;
+    this.current = rules;
+  }
+
+  get rules(): RecircRules {
+    return this.current;
+  }
+
+  /** New rules, from the next decision on (a run under way keeps going under them). */
+  setRules(rules: RecircRules): void {
+    this.current = rules;
   }
 
   /** Last reading of the probe, if it is recent enough to be trusted. */
