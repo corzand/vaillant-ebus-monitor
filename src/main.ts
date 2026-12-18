@@ -20,6 +20,7 @@ import { TokenFile } from './solaredge/client.ts';
 import { ChargingTagger } from './solaredge/charging.ts';
 import { SolarSync } from './solaredge/sync.ts';
 import { DHW_DEVICE, PlugReader, RECIRC_DEVICE } from './tuya/reader.ts';
+import { RecircInputs } from './recirc/inputs.ts';
 import { openDb } from './store/db.ts';
 import { Store } from './store/store.ts';
 import { AccessVerifier } from './web/access-jwt.ts';
@@ -50,6 +51,7 @@ const solar = config.solarEdge
   : undefined;
 const charging = solar && config.charging ? new ChargingTagger(db, config.charging, config.solarEdge?.gridCorrection) : undefined;
 const tariff = config.tariff ? new TariffSource(db, config.tariff, { resident: config.resident, arera: Boolean(config.regulatedFromArera) }) : undefined;
+const recircInputs = config.recirc ? new RecircInputs(db, config.recirc, log) : undefined;
 const plugs = {
   ...(config.plugs.dhw ? { dhw: new PlugReader(db, DHW_DEVICE, config.plugs.dhw, log) } : {}),
   ...(config.plugs.recirc ? { recirc: new PlugReader(db, RECIRC_DEVICE, config.plugs.recirc, log) } : {}),
@@ -118,9 +120,11 @@ const server = createWebServer({
   ...(config.charging ? { cars: config.charging.cars.map((c) => c.name) } : {}),
   ...(tariff ? { tariff } : {}),
   plugs,
+  ...(recircInputs ? { recirc: recircInputs } : {}),
 });
 
 acquisition.start();
+recircInputs?.start();
 jobs.start();
 server.listen(config.httpPort, () =>
   log('info', 'pdc-monitor started', {
@@ -138,6 +142,7 @@ server.listen(config.httpPort, () =>
     tariff: config.tariff ? (config.regulatedFromArera ? 'on, regulated charges from ARERA' : 'on') : 'off',
     offersScan: config.offers && config.tariff && solar ? 'friday 07:30' : 'off',
     plugs: Object.keys(plugs).join('+') || 'none',
+    recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}` : 'off',
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),
 );
@@ -148,6 +153,7 @@ async function shutdown(signal: string): Promise<void> {
   stopping = true;
   log('info', 'stopping', { signal });
   jobs.stop();
+  recircInputs?.stop();
   server.close();
   await acquisition.stop();
   db.close();

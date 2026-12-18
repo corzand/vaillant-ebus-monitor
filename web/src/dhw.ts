@@ -17,6 +17,12 @@ export interface DhwAnswer {
   series: { resolution: 'raw' | 'quarter'; ts: number[]; powerW: number[] };
   /** Day by day over more than two days (from local midnights); null on shorter spans. */
   days: { ts: number; kwh: number; heaterKwh: number; coverage: number }[] | null;
+  /** The probe on the hot pipe and the bathroom motions (up to two days); null when not read. */
+  pipe: {
+    status: { probe: { connected: boolean; lastTs: number | null; lastTemp: number | null }; motion: { streaming: boolean; lastTs: number | null } | null };
+    readings: { ts: number; temp: number }[] | null;
+    motions: number[] | null;
+  } | null;
   /** null without the recirculation-pump plug. */
   recirc: {
     status: DhwAnswer['status'];

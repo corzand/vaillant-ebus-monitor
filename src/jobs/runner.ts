@@ -13,6 +13,7 @@ import type { ChargingTagger } from '../solaredge/charging.ts';
 import type { SolarSync } from '../solaredge/sync.ts';
 import { GLANCE_SEC, RECIRC_DEVICE, runPlugRetention, type PlugReader } from '../tuya/reader.ts';
 import { RECIRC_ON_W } from '../tuya/summary.ts';
+import { runRecircRetention } from '../recirc/store.ts';
 import { buildDailyReport } from '../report/build.ts';
 import { anomalyLabel, formatDailyReport } from '../report/format.ts';
 import { runHourTotals } from '../report/period.ts';
@@ -168,7 +169,10 @@ export class Jobs {
   retention(): void {
     const now = this.now();
     if (now === null) return;
-    const deleted = runRetention(this.d.db, now, this.d.config.rawRetentionDays) + runPlugRetention(this.d.db, now, this.d.config.rawRetentionDays);
+    const deleted =
+      runRetention(this.d.db, now, this.d.config.rawRetentionDays) +
+      runPlugRetention(this.d.db, now, this.d.config.rawRetentionDays) +
+      runRecircRetention(this.d.db, now, this.d.config.rawRetentionDays);
     if (deleted > 0) this.d.log('info', 'old minute readings deleted', { deleted });
   }
 

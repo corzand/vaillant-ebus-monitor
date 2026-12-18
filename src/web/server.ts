@@ -24,6 +24,8 @@ import type { Db } from '../store/db.ts';
 import { insertEvent, latestRow, listDailyReports, listEvents, seriesHourly, seriesRaw, type Series } from '../store/queries.ts';
 import type { Store } from '../store/store.ts';
 import { accessToken } from './access-jwt.ts';
+import type { RecircInputs } from '../recirc/inputs.ts';
+import { motions, pipeTemps } from '../recirc/store.ts';
 
 export interface WebDeps {
   db: Db;
@@ -52,6 +54,8 @@ export interface WebDeps {
   tariff?: TariffProvider;
   /** Plugs of the water heater and of its recirculation pump; each unset = not configured. */
   plugs?: { dhw?: PlugReader; recirc?: PlugReader };
+  /** Pipe probe and bathroom motion for the recirculation; unset = not read. */
+  recirc?: RecircInputs;
 }
 
 /** Above this span, series come from the hourly aggregates (keeps charts fast on the phone and the Pi). */
@@ -199,6 +203,14 @@ export function createWebServer(deps: WebDeps): Server {
         series,
         days,
         recirc: recirc ? { status: recirc.status(), summary: summarizeRecirc(plugRows(deps.db, RECIRC_DEVICE, from, to), from, end) } : null,
+        // The pipe probe and the motions, up to two days (beyond, the chart shows days, not minutes).
+        pipe: deps.recirc
+          ? {
+              status: deps.recirc.status(),
+              readings: to - from > RAW_SERIES_MAX_SEC ? null : pipeTemps(deps.db, from, to),
+              motions: to - from > RAW_SERIES_MAX_SEC ? null : motions(deps.db, from, to),
+            }
+          : null,
       };
     },
     // Read-only consent to the SolarEdge cloud: the user logs in at SolarEdge and is sent back to the callback.
