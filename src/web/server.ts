@@ -25,6 +25,9 @@ import { insertEvent, latestRow, listDailyReports, listEvents, seriesHourly, ser
 import type { Store } from '../store/store.ts';
 import { accessToken } from './access-jwt.ts';
 import type { RecircInputs } from '../recirc/inputs.ts';
+import type { RecircController } from '../control/recirc.ts';
+import { DEFAULT_SETTINGS, LIMITS, rulesOf, validateSettings } from '../recirc/settings.ts';
+import { simulate } from '../recirc/simulate.ts';
 import { motions, pipeTemps } from '../recirc/store.ts';
 
 export interface WebDeps {
@@ -56,6 +59,8 @@ export interface WebDeps {
   plugs?: { dhw?: PlugReader; recirc?: PlugReader };
   /** Pipe probe and bathroom motion for the recirculation; unset = not read. */
   recirc?: RecircInputs;
+  /** The recirculation routine (RECIRC_CONTROL=on); unset = not available. */
+  recircControl?: RecircController;
 }
 
 /** Above this span, series come from the hourly aggregates (keeps charts fast on the phone and the Pi). */
@@ -212,6 +217,35 @@ export function createWebServer(deps: WebDeps): Server {
             }
           : null,
       };
+    },
+    // The recirculation routine: its settings and state, for the dashboard.
+    'GET /api/recirc': () => {
+      const control = deps.recircControl;
+      if (!control) return { available: false, settings: DEFAULT_SETTINGS, defaults: DEFAULT_SETTINGS, limits: LIMITS, status: null };
+      return { available: true, settings: control.getSettings(), defaults: DEFAULT_SETTINGS, limits: LIMITS, status: control.status(nowSec()) };
+    },
+    // New settings from the dashboard (the routine on or off, and its rules), checked against their limits.
+    'POST /api/recirc/settings': async (req) => {
+      const control = deps.recircControl;
+      if (!control) throw new HttpError(404, 'Routine del ricircolo non disponibile (RECIRC_CONTROL)');
+      const checked = validateSettings({ ...control.getSettings(), ...((await readCommand(req)) as object) });
+      if ('errors' in checked) throw new HttpError(400, checked.errors.join('; '));
+      await control.update(checked.settings, nowSec());
+      return { settings: control.getSettings() };
+    },
+    // What given rules would have done over the last hours, against the current ones: the dashboard's preview.
+    'POST /api/recirc/simulate': async (req, url) => {
+      const hours = Math.min(168, Math.max(1, Number(url.searchParams.get('hours') ?? 48)));
+      const current = deps.recircControl?.getSettings() ?? DEFAULT_SETTINGS;
+      const checked = validateSettings({ ...current, ...((await readCommand(req)) as object) });
+      if ('errors' in checked) throw new HttpError(400, checked.errors.join('; '));
+      const to = nowSec();
+      const from = to - hours * 3600;
+      const sum = (rules: typeof current) => {
+        const s = simulate(deps.db, from, to, rulesOf(rules));
+        return { runs: s.runs.length, minutes: s.runs.reduce((a, r) => a + r.stop - r.start, 0) / 60, skipped: s.skipped.filter((k) => k.reason === 'warm').length, real: { runs: s.real.length, minutes: s.real.reduce((a, r) => a + r.end - r.start, 0) / 60 }, motions: s.motionsUsed };
+      };
+      return { hours, current: sum(current), proposed: sum(checked.settings) };
     },
     // Read-only consent to the SolarEdge cloud: the user logs in at SolarEdge and is sent back to the callback.
     'GET /solaredge/authorize': () => new RawResponse(302, { location: requireSolar(deps).startAuthorization(nowSec()), 'cache-control': 'no-store' }),
@@ -429,6 +463,17 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   } catch {
     throw new HttpError(400, 'JSON non valido');
   }
+}
+
+/**
+ * The body of a request that changes what the app does (the recirculation routine): JSON from the
+ * dashboard itself. A page of another site can send a form or a beacon (text/plain) without asking,
+ * not a JSON request: so that one cannot turn the routine on or off.
+ */
+async function readCommand(req: IncomingMessage): Promise<unknown> {
+  if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'Serve una richiesta JSON');
+  if (req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'Richiesta da un altro sito');
+  return readJson(req);
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

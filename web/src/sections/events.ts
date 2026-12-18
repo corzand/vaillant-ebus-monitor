@@ -2,6 +2,7 @@ import { label, paramValue } from '../lib/catalog';
 import { duration, fmt } from '../lib/dom';
 import type { StoredEvent } from '../lib/types';
 import { ANOMALY_LABELS } from '../overview-view';
+import { describeSettings, stopLabel } from '../recirc-view';
 
 /** One line for each kind of stored event (Eventi, Panoramica, Riscaldamento). */
 
@@ -34,6 +35,12 @@ export function describe(e: StoredEvent): string {
         : `Prova di ripartenza: ZONE 1 su Spento${length}${d['restore'] === 'found' ? ', poi cambiata dal display' : ', poi di nuovo su Giorno'}`;
     case 'recirc_long':
       return e.tsEnd === null ? 'Ricircolo acceso oltre i 20 minuti, ancora acceso' : `Ricircolo acceso a lungo${length}`;
+    case 'recirc_settings':
+      return describeSettings(d);
+    case 'recirc_auto':
+      return `Ricircolo dalla routine${length}, spento perché ${stopLabel(String(d['stop'] ?? ''))}`;
+    case 'recirc_skip':
+      return `Ricircolo non acceso: tubo già a ${fmt(d['temp'] as number, 1)} °C`;
     case 'low_regime':
       return `Regime basso${length}, ${fmt(d['steadyKw'] as number, 1)} kW${d['afterDefrost'] ? ', dopo uno sbrinamento' : ''}`;
     case 'restart_test_done':
