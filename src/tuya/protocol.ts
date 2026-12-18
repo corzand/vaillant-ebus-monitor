@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv } from 'node:crypto';
 
 /**
- * The parts of the Tuya local protocol 3.3 needed to READ a power-monitoring plug: frames, AES-128-ECB
- * and the one request this app sends. No command that changes the plug exists here.
+ * The parts of the Tuya local protocol 3.3 needed to READ a power-monitoring plug (frames, AES-128-ECB,
+ * the read request) and the one command this app may send: the switch of the hot-water recirculation
+ * pump's plug (`switchRequest`, approved by the user on 18 December 2026 for that plug only).
  *
  * Frame: 000055aa | seq | cmd | length | [retcode, answers only] payload | crc32 | 0000aa55,
  * where length counts payload (+ retcode) + crc + suffix.
@@ -19,6 +20,8 @@ export const CMD_HEARTBEAT = 0x09;
  * data points it changes nothing (verified on a Teckin SP22, 11 Dec 2026).
  */
 const CMD_CONTROL_NEW = 0x0d;
+/** "Control": sets data points. Used only by `switchRequest`. */
+const CMD_CONTROL = 0x07;
 const VERSION_HEADER = Buffer.concat([Buffer.from('3.3'), Buffer.alloc(12)]);
 
 /**
@@ -102,6 +105,19 @@ export function readRequest(key: Buffer, deviceId: string, seq: number, now: num
   }
   const body = { devId: deviceId, uid: deviceId, t: String(now), dps: Object.fromEntries(dps.map((dp) => [dp, null])) };
   return encodeFrame(seq, CMD_CONTROL_NEW, Buffer.concat([VERSION_HEADER, encrypt(key, Buffer.from(JSON.stringify(body)))]));
+}
+
+/** The plug's switch. The only data point this app ever sets, and only on the recirculation pump's plug. */
+export const SWITCH_DP = '1';
+
+/**
+ * The switch command: CONTROL setting data point 1 and nothing else. Which plug it goes to is decided
+ * by the caller (src/control/recirc.ts), which only ever has the recirculation pump's plug.
+ */
+export function switchRequest(key: Buffer, deviceId: string, seq: number, now: number, on: boolean): Buffer {
+  if (typeof on !== 'boolean') throw new Error('Refused: the switch takes true or false');
+  const body = { devId: deviceId, uid: deviceId, t: String(now), dps: { [SWITCH_DP]: on } };
+  return encodeFrame(seq, CMD_CONTROL, Buffer.concat([VERSION_HEADER, encrypt(key, Buffer.from(JSON.stringify(body)))]));
 }
 
 const CRC_TABLE = (() => {

@@ -22,6 +22,7 @@ import { buildDailyReport } from '../src/report/build.ts';
 import { storeWeather } from '../src/weather/open-meteo.ts';
 import { storeQuarters } from '../src/solaredge/sync.ts';
 import { DHW_DEVICE, RECIRC_DEVICE, storePlugReading } from '../src/tuya/reader.ts';
+import { storeMotion, storePipeTemp } from '../src/recirc/store.ts';
 import { FakeTuyaPlug } from '../test/support/fake-tuya.ts';
 import { openDb, transaction } from '../src/store/db.ts';
 import { insertEvent } from '../src/store/queries.ts';
@@ -185,6 +186,33 @@ function seedWaterHeater(): void {
   db.close();
 }
 
+/**
+ * The probe on the hot pipe and the bathroom motion, for the recirculation section and its preview: at
+ * each run of the simulated pump the pipe dips, then rises to 38 °C after 3 minutes and cools 7 °C an
+ * hour down to 18 °C; motion at each run's start and twice more within the hour after it.
+ */
+function seedRecircProbe(): void {
+  const db = openDb(dbPath);
+  if ((db.prepare('SELECT COUNT(*) AS n FROM pipe_temp').get() as { n: number }).n > 0) return db.close();
+  transaction(db, () => {
+    let warm = 20;
+    let runStart: number | null = null;
+    for (let t = Math.floor(origin / 30) * 30; t < now; t += 30) {
+      const on = pumpW(t) > 0;
+      if (on && runStart === null) {
+        runStart = t;
+        for (const after of [0, 1200, 2400]) if (t + after < now) storeMotion(db, t + after);
+      }
+      if (!on) runStart = null;
+      const sinceStart = runStart === null ? Infinity : t - runStart;
+      warm = sinceStart < 180 ? warm - 0.1 : sinceStart < 300 ? Math.min(38, warm + 6) : Math.max(18, warm - (7 * 30) / 3600);
+      // The probe reports changes of 0.2 °C.
+      storePipeTemp(db, t, Math.round(warm * 5) / 5);
+    }
+  });
+  db.close();
+}
+
 async function startFakePlug(): Promise<void> {
   const update = () => {
     const t = Math.floor(Date.now() / 1000);
@@ -222,6 +250,7 @@ async function startFakeEbusd(): Promise<void> {
 if (!existsSync(dbPath)) seedHistory();
 seedSolar();
 seedWaterHeater();
+seedRecircProbe();
 await startFakePlug();
 await startFakeEbusd();
 await import('../src/main.ts');

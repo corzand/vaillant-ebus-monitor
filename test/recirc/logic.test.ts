@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_RULES, RecircLogic } from '../../src/recirc/logic.ts';
+import { DEFAULT_RULES, inHours, RecircLogic } from '../../src/recirc/logic.ts';
 
 const T0 = 1_797_436_800;
 
@@ -8,6 +8,38 @@ const T0 = 1_797_436_800;
 const RUN_16_DEC: [number, number][] = [
   [89, 29.9], [109, 29.7], [124, 29.5], [134, 29.3], [144, 29.1], [154, 28.9], [204, 29.1], [209, 29.3], [215, 29.5], [220, 29.7],
 ];
+
+describe('recirculation hours', () => {
+  // 18 Dec 2026 (winter time, UTC+1) and 1 Jul 2026 (summer time, UTC+2), in UTC.
+  const winter = (h: number, m: number) => Date.UTC(2026, 11, 18, h - 1, m) / 1000;
+  const summer = (h: number, m: number) => Date.UTC(2026, 6, 1, h - 2, m) / 1000;
+
+  it('count in local time, from the first minute to the last one excluded, in winter and summer', () => {
+    for (const local of [winter, summer]) {
+      assert.equal(inHours(local(5, 59), 360, 1380), false);
+      assert.equal(inHours(local(6, 0), 360, 1380), true);
+      assert.equal(inHours(local(22, 59), 360, 1380), true);
+      assert.equal(inHours(local(23, 0), 360, 1380), false);
+    }
+  });
+
+  it('may pass midnight, and the same minute twice means all day', () => {
+    assert.equal(inHours(winter(23, 30), 22 * 60, 6 * 60), true);
+    assert.equal(inHours(winter(3, 0), 22 * 60, 6 * 60), true);
+    assert.equal(inHours(winter(12, 0), 22 * 60, 6 * 60), false);
+    for (const h of [0, 3, 12, 23]) assert.equal(inHours(winter(h, 0), 0, 0), true);
+  });
+
+  it('by default from 06:00 to 23:00: motion outside does not start the pump', () => {
+    assert.deepEqual([DEFAULT_RULES.fromMin, DEFAULT_RULES.toMin], [360, 1380]);
+    const logic = new RecircLogic();
+    logic.reading(winter(23, 20), 20);
+    assert.deepEqual(logic.motion(winter(23, 30)), { action: 'skip', reason: 'hours', temp: 20 });
+    logic.reading(winter(5, 50), 19);
+    assert.deepEqual(logic.motion(winter(5, 59)), { action: 'skip', reason: 'hours', temp: 19 });
+    assert.equal(logic.motion(winter(6, 0)).action, 'start');
+  });
+});
 
 describe('recirculation logic', () => {
   it('starts below the threshold only, and stops on the second rise after the first minute', () => {

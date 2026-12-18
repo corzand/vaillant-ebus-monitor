@@ -86,4 +86,4 @@ journalctl -u pdc-monitor-update --since today          # deploy e rollback
 Sono definite in `src/config.ts` e il compose imposta già quelle del Pi. Nel `.env` vanno solo:
 - segreti: B2, API key di Resend, URL di Healthchecks;
 - eventuali modifiche, per esempio `FLUSH_INTERVAL_SEC` o `RAW_RETENTION_DAYS`;
-- gli interruttori delle scritture sul bus approvate dall'utente: `CLOCK_SYNC=on` (orologio della VRC 700), `RESTART_TEST=on` (prova di ripartenza) e `MODULATION_TEST=on` (prova della modulazione ambiente), vedi `NOTES.md`.
+- gli interruttori delle scritture approvate dall'utente: sul bus `CLOCK_SYNC=on` (orologio della VRC 700), `RESTART_TEST=on` (prova di ripartenza) e `MODULATION_TEST=on` (prova della modulazione ambiente); fuori dal bus `RECIRC_CONTROL=on` (presa della pompa di ricircolo, poi la routine si accende dalla dashboard). Vedi `NOTES.md`.

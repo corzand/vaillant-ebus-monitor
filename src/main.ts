@@ -21,6 +21,7 @@ import { ChargingTagger } from './solaredge/charging.ts';
 import { SolarSync } from './solaredge/sync.ts';
 import { DHW_DEVICE, PlugReader, RECIRC_DEVICE } from './tuya/reader.ts';
 import { RecircInputs } from './recirc/inputs.ts';
+import { RecircController } from './control/recirc.ts';
 import { openDb } from './store/db.ts';
 import { Store } from './store/store.ts';
 import { AccessVerifier } from './web/access-jwt.ts';
@@ -56,6 +57,23 @@ const plugs = {
   ...(config.plugs.dhw ? { dhw: new PlugReader(db, DHW_DEVICE, config.plugs.dhw, log) } : {}),
   ...(config.plugs.recirc ? { recirc: new PlugReader(db, RECIRC_DEVICE, config.plugs.recirc, log) } : {}),
 };
+// The recirculation routine (the app's only plug write, RECIRC_CONTROL=on): idle until turned on in the dashboard.
+const recircControl =
+  config.recircControl && recircInputs && plugs.recirc && config.plugs.recirc
+    ? new RecircController({
+        db,
+        plug: config.plugs.recirc,
+        reader: plugs.recirc,
+        motionStreaming: () => recircInputs.status().motion?.streaming ?? false,
+        notifier,
+        log,
+      })
+    : undefined;
+if (recircControl && recircInputs) {
+  recircInputs.onReading = (ts, temp) => void recircControl.reading(ts, temp);
+  recircInputs.onMotion = (ts) => void recircControl.motion(ts);
+}
+
 const jobs = new Jobs({
   db,
   store,
@@ -121,10 +139,12 @@ const server = createWebServer({
   ...(tariff ? { tariff } : {}),
   plugs,
   ...(recircInputs ? { recirc: recircInputs } : {}),
+  ...(recircControl ? { recircControl } : {}),
 });
 
 acquisition.start();
 recircInputs?.start();
+const recircTimer = recircControl ? setInterval(() => void recircControl.tick(Math.floor(Date.now() / 1000)), 5000) : undefined;
 jobs.start();
 server.listen(config.httpPort, () =>
   log('info', 'pdc-monitor started', {
@@ -142,7 +162,7 @@ server.listen(config.httpPort, () =>
     tariff: config.tariff ? (config.regulatedFromArera ? 'on, regulated charges from ARERA' : 'on') : 'off',
     offersScan: config.offers && config.tariff && solar ? 'friday 07:30' : 'off',
     plugs: Object.keys(plugs).join('+') || 'none',
-    recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}` : 'off',
+    recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),
 );
@@ -153,6 +173,8 @@ async function shutdown(signal: string): Promise<void> {
   stopping = true;
   log('info', 'stopping', { signal });
   jobs.stop();
+  if (recircTimer) clearInterval(recircTimer);
+  await recircControl?.shutdown(Math.floor(Date.now() / 1000));
   recircInputs?.stop();
   server.close();
   await acquisition.stop();

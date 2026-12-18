@@ -5,6 +5,8 @@
   import { alignBars, comparison, type Comparison } from '../compare';
   import { euro } from '../cost';
   import { averageRun, longestRun, RECIRC_LONG_SEC, withGaps, type DhwAnswer } from '../dhw';
+  import RecircRoutine from './dhw/RecircRoutine.svelte';
+  import { stopLabel } from '../recirc-view';
   import { barSpan, type Part } from '../energy-view';
   import { cycleSpan } from '../heating-view';
   import type { Span } from '../period';
@@ -25,6 +27,8 @@
   /** The answer with the span it was asked for; null: the plug is not configured. */
   let data = $state<{ dhw: DhwAnswer | null; span: Span } | undefined>(undefined);
   let changes = $state<StoredEvent[]>([]);
+  /** The runs of the routine in the period (events recirc_auto): why each one ended. */
+  let autoRuns = $state<StoredEvent[]>([]);
   let cost = $state<number | null | undefined>(undefined);
   let error = $state<string | null>(null);
   /** The period compared with; null while there is no comparison or it loads. */
@@ -62,10 +66,11 @@
         }
         const body = (await response.json()) as DhwAnswer & { error?: string };
         if (!response.ok) throw new Error(body.error ?? response.statusText);
-        const events = await api<StoredEvent[]>(`/api/events?kinds=setting_change&${q}`);
+        const events = await api<StoredEvent[]>(`/api/events?kinds=setting_change,recirc_auto&${q}`);
         if (stale) return;
         data = { dhw: body, span };
-        changes = events;
+        changes = events.filter((e) => e.kind === 'setting_change');
+        autoRuns = events.filter((e) => e.kind === 'recirc_auto');
       } catch (err) {
         if (!stale) error = (err as Error).message;
       }
@@ -141,6 +146,9 @@
   let allRecirc = $state(false);
   const recircRuns = $derived([...runs].reverse());
   const recircShown = $derived(allRecirc ? recircRuns : recircRuns.slice(0, RECIRC_FIRST));
+  /** The routine's run that a run of the plug is (they start within half a minute of each other). */
+  const autoOf = (start: number) => autoRuns.find((e) => Math.abs(e.ts - start) <= 30);
+  const withAuto = $derived(autoRuns.length > 0);
   const notes = $derived.by(() => {
     if (!dhw || !s) return [];
     const out: string[] = [];
@@ -293,7 +301,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Inizio</th><th>Durata</th></tr>
+              <tr><th>Inizio</th><th>Durata</th>{#if withAuto}<th>Tubo all'avvio</th><th>Spenta perché</th>{/if}</tr>
             </thead>
             <tbody>
               {#each recircShown as run (run.start)}
@@ -301,6 +309,11 @@
                 <tr class:long>
                   <td><button type="button" class="open" onclick={() => setPeriod(cycleSpan(run.start, run.end))}>{dateTime.format(new Date(run.start * 1000))}</button></td>
                   <td>{long ? '⚠ ' : ''}{duration(run.end - run.start)}</td>
+                  {#if withAuto}
+                    {@const auto = autoOf(run.start)}
+                    <td>{auto ? (auto.data?.['tempStart'] == null ? 'sonda muta' : `${fmt(auto.data['tempStart'] as number, 1)} °C`) : '—'}</td>
+                    <td>{auto ? stopLabel(String(auto.data?.['stop'] ?? '')) : 'a mano o da un’altra automazione'}</td>
+                  {/if}
                 </tr>
               {/each}
             </tbody>
@@ -312,6 +325,7 @@
         <p class="hint">Oltre i {fmt(RECIRC_LONG_SEC / 60, 0)} minuti un'accensione è segnata con ⚠. Toccane una per vederla nel grafico.</p>
       {/if}
     </section>
+    <RecircRoutine />
   {/if}
 {:else}
   <p class="empty-note">Caricamento…</p>

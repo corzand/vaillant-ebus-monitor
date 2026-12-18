@@ -71,3 +71,25 @@ describe('grid meter correction settings', () => {
     assert.throws(() => gridCorrection({ SOLAREDGE_GRID_SCALE: '0.7', SOLAREDGE_GRID_CORRECTION_UNTIL: 'gennaio' }), /YYYY-MM-DD/);
   });
 });
+
+describe('recirculation control settings', () => {
+  const recirc = { TUYA_RECIRC_HOST: '10.0.0.2', TUYA_RECIRC_ID: 'recirc', TUYA_RECIRC_KEY: '0123456789abcdef', RECIRC_PROBE_TOPIC: 'zigbee2mqtt/pipe' };
+  const dhw = { TUYA_DHW_HOST: '10.0.0.3', TUYA_DHW_ID: 'dhw', TUYA_DHW_KEY: 'fedcba9876543210' };
+
+  it('is off unless RECIRC_CONTROL=on', () => {
+    assert.equal(loadConfig({ ...recirc, ...dhw }).recircControl, false);
+    assert.equal(loadConfig({ ...recirc, ...dhw, RECIRC_CONTROL: 'yes' }).recircControl, false);
+    assert.equal(loadConfig({ ...recirc, ...dhw, RECIRC_CONTROL: 'on' }).recircControl, true);
+  });
+
+  it('needs the probe and the recirculation plug', () => {
+    assert.throws(() => loadConfig({ ...dhw, RECIRC_CONTROL: 'on', RECIRC_PROBE_TOPIC: 'zigbee2mqtt/pipe' }), /needs RECIRC_PROBE_TOPIC and TUYA_RECIRC_/);
+    const { RECIRC_PROBE_TOPIC: _topic, ...noProbe } = recirc;
+    assert.throws(() => loadConfig({ ...noProbe, RECIRC_CONTROL: 'on' }), /needs RECIRC_PROBE_TOPIC/);
+  });
+
+  it('refuses to switch the water heater: the plug must differ from TUYA_DHW_*', () => {
+    assert.throws(() => loadConfig({ ...recirc, ...dhw, TUYA_RECIRC_ID: 'dhw', RECIRC_CONTROL: 'on' }), /different plug/);
+    assert.throws(() => loadConfig({ ...recirc, ...dhw, TUYA_RECIRC_HOST: '10.0.0.3', RECIRC_CONTROL: 'on' }), /different plug/);
+  });
+});
