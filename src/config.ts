@@ -8,6 +8,7 @@ import { PORTAL_URL } from './offers/portal.ts';
 import { ARERA_URL } from './tariff/arera.ts';
 import { parseSchedule, type KwhCharge, type Schedule, type Tariff, type YearCharge } from './tariff/tariff.ts';
 import type { PlugConfig } from './tuya/plug.ts';
+import type { RecircInputsConfig } from './recirc/inputs.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
 
 export interface Config {
@@ -55,6 +56,12 @@ export interface Config {
    * recirculation pump (TUYA_RECIRC_*). A plug without settings is not read.
    */
   plugs: { dhw?: PlugConfig; recirc?: PlugConfig };
+  /**
+   * Hot-water recirculation (src/recirc/), read only: the probe on the hot pipe through Zigbee2MQTT
+   * (RECIRC_PROBE_TOPIC on MQTT_URL) and motion in the bathroom from a Hue bridge (HUE_BRIDGE, HUE_KEY,
+   * HUE_MOTION_SENSOR). Unset without RECIRC_PROBE_TOPIC.
+   */
+  recirc: RecircInputsConfig | undefined;
   /**
    * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
    * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
@@ -120,6 +127,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...optional('dhw', plugConfig(env, 'TUYA_DHW')),
       ...optional('recirc', plugConfig(env, 'TUYA_RECIRC')),
     },
+    recirc: recircConfig(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
     resident: residentConfig(env),
@@ -256,6 +264,20 @@ function plugConfig(env: NodeJS.ProcessEnv, prefix: string): PlugConfig | undefi
   if (!host || !deviceId || !localKey) throw new Error(`${prefix}_HOST, ${prefix}_ID and ${prefix}_KEY go together`);
   if (Buffer.byteLength(localKey) !== 16) throw new Error(`${prefix}_KEY must be 16 characters`);
   return { host, port: int(env, `${prefix}_PORT`, 6668), deviceId, localKey, timeoutMs: int(env, `${prefix}_TIMEOUT_MS`, 3000) };
+}
+
+function recircConfig(env: NodeJS.ProcessEnv): RecircInputsConfig | undefined {
+  const probeTopic = env['RECIRC_PROBE_TOPIC'];
+  if (!probeTopic) return undefined;
+  const host = env['HUE_BRIDGE'];
+  const key = env['HUE_KEY'];
+  if (Boolean(host) !== Boolean(key)) throw new Error('HUE_BRIDGE and HUE_KEY go together');
+  const sensor = env['HUE_MOTION_SENSOR'];
+  return {
+    mqttUrl: env['MQTT_URL'] || 'mqtt://mosquitto:1883',
+    probeTopic,
+    ...(host && key ? { hue: { host, key, ...(sensor ? { sensor } : {}) } } : {}),
+  };
 }
 
 function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {

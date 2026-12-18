@@ -128,6 +128,13 @@
       : undefined,
   );
   const heaterRuns = $derived([...(s?.heater.runs ?? [])].reverse());
+  /** The pipe at the manifold, as a series for the chart (a reading holds until the next one). */
+  const pipeSeries = $derived.by(() => {
+    const r = dhw?.pipe?.readings;
+    if (!r || r.length === 0) return null;
+    return { ts: r.map((p) => p.ts), values: { pipe: r.map((p) => p.temp) }, resolution: 'raw' as const };
+  });
+  const pipeLines: Line[] = [{ key: 'pipe', name: 'Tubo ai collettori', color: '--flow', digits: 1, stepped: true }];
   const longest = $derived(longestRun(runs));
   /** Recirculation runs, newest first; the first ones only until asked (a day has many). */
   const RECIRC_FIRST = 10;
@@ -238,6 +245,19 @@
       {/if}
     {/if}
   </section>
+
+  {#if pipeSeries && data}
+    {@const p = dhw.pipe!}
+    <section aria-labelledby="pipe-title">
+      <h2 id="pipe-title">Tubo dell'acqua calda ai collettori (°C)</h2>
+      <TimeChart id="chart-pipe" lines={pipeLines} series={pipeSeries} span={data.span} {plugins} />
+      <p class="hint">
+        La sonda è fuori dal tubo e legge circa 10 °C meno dell'acqua: conta come cambia. Le fasce colorate sono le accensioni del ricircolo{p.motions
+          ? `; movimenti in bagno nel periodo: ${p.motions.length}`
+          : ''}{p.status.probe.lastTs !== null ? `. Ultima lettura alle ${at(p.status.probe.lastTs)}` : ''}.
+      </p>
+    </section>
+  {/if}
 
   <section aria-labelledby="heater-title">
     <h2 id="heater-title">Accensioni della resistenza</h2>

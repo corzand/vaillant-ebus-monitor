@@ -50,6 +50,10 @@ CREATE TABLE IF NOT EXISTS plug (
   power_w REAL NOT NULL, voltage_v REAL, current_a REAL,
   PRIMARY KEY (device, ts)
 ) WITHOUT ROWID;
+-- Hot-water recirculation (src/recirc/): the probe on the hot pipe at the manifold (°C, each change) and
+-- the motion seen in the bathroom (the start of each detection).
+CREATE TABLE IF NOT EXISTS pipe_temp (ts INTEGER PRIMARY KEY, temp REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS motion (ts INTEGER PRIMARY KEY);
 `;
 // hour_totals (sums of each hour for the period totals) is created and versioned by src/report/period.ts.
 
