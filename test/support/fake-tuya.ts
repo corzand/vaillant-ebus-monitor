@@ -14,6 +14,10 @@ export class FakeTuyaPlug {
   dps: Record<string, number> = { '18': 2281, '19': 4858, '20': 2339 };
   /** 'answer' as a plug does; 'silent' never answers; 'close' hangs up at once. */
   mode: 'answer' | 'silent' | 'close' = 'answer';
+  /** The switch (dp 1), set by CONTROL. */
+  switchOn = false;
+  /** Whether a CONTROL is answered with a status frame too, or only acknowledged. */
+  reportsSwitch = true;
   /** Data points named by each request received. */
   readonly requests: { cmd: number; dps: string[]; values: unknown[] }[] = [];
   private server: Server | null = null;
@@ -54,6 +58,22 @@ export class FakeTuyaPlug {
         const body = JSON.parse(decrypt(this.key, payload).toString()) as { devId?: string; dps?: Record<string, unknown> };
         this.requests.push({ cmd, dps: Object.keys(body.dps ?? {}), values: Object.values(body.dps ?? {}) });
         if (this.mode === 'silent' || body.devId !== this.deviceId) continue;
+        if (cmd === 0x07) {
+          // CONTROL: sets the data points it names, as a plug does (the pump draws 7.5 W when on).
+          for (const [dp, value] of Object.entries(body.dps ?? {})) {
+            if (dp === '1' && typeof value === 'boolean') {
+              this.switchOn = value;
+              this.dps['19'] = value ? 75 : 0;
+            }
+          }
+          socket.write(encodeFrame(1, cmd, retcode(0)));
+          if (this.reportsSwitch) {
+            const status = { dps: { '1': this.switchOn }, t: Math.floor(Date.now() / 1000) };
+            const enc = Buffer.concat([Buffer.from('3.3'), Buffer.alloc(12), encrypt(this.key, Buffer.from(JSON.stringify(status)))]);
+            socket.write(encodeFrame(0, CMD_STATUS, Buffer.concat([retcode(0), enc])));
+          }
+          continue;
+        }
         const asked = Object.keys(body.dps ?? {});
         const status = { dps: Object.fromEntries(asked.filter((dp) => dp in this.dps).map((dp) => [dp, this.dps[dp]])), t: Math.floor(Date.now() / 1000) };
         const encrypted = Buffer.concat([Buffer.from('3.3'), Buffer.alloc(12), encrypt(this.key, Buffer.from(JSON.stringify(status)))]);

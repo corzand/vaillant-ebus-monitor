@@ -259,6 +259,52 @@ describe('PlugReader', () => {
     assert.deepEqual(plugRows(db, RECIRC_DEVICE, T0 + 1, T0 + 120), [{ ts: T0 + 62, powerW: 485.8 }]);
   });
 
+  it('runs a command alone: after the reading under way, before the next, and skips looks meanwhile', async () => {
+    const order: string[] = [];
+    let open = 0;
+    let releaseRead = () => {};
+    const reader = new PlugReader(db, RECIRC_DEVICE, config, log, async () => {
+      assert.equal(++open, 1, 'one connection at a time');
+      order.push('read');
+      await new Promise<void>((resolve) => (releaseRead = resolve));
+      open--;
+      return reading;
+    });
+    const minute = reader.tick(T0);
+    let releaseCommand = () => {};
+    const command = reader.exclusive(async () => {
+      assert.equal(++open, 1, 'one connection at a time');
+      order.push('command');
+      await new Promise<void>((resolve) => (releaseCommand = resolve));
+      open--;
+      return 'done';
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, ['read'], 'the command waits for the reading');
+    releaseRead();
+    await minute;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, ['read', 'command']);
+    await reader.glance(T0 + 5, 1); // skipped: a command is under way
+    const next = reader.tick(T0 + 60);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, ['read', 'command'], 'the next reading waits for the command');
+    releaseCommand();
+    assert.equal(await command, 'done');
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseRead();
+    await next;
+    assert.deepEqual(order, ['read', 'command', 'read']);
+  });
+
+  it('a failed command does not block the plug', async () => {
+    const reader = new PlugReader(db, RECIRC_DEVICE, config, log, async () => reading);
+    await assert.rejects(reader.exclusive(async () => Promise.reject(new Error('refused'))), /refused/);
+    assert.equal(await reader.exclusive(async () => 7), 7);
+    await reader.tick(T0);
+    assert.equal(reader.status().lastReadingTs, T0);
+  });
+
   it('deletes readings older than the retention', () => {
     storePlugReading(db, DHW_DEVICE, T0 - 400 * 86_400, reading);
     storePlugReading(db, DHW_DEVICE, T0, reading);

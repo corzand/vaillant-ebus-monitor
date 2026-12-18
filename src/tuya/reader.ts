@@ -44,6 +44,9 @@ export class PlugReader {
   private state: PlugStatus = { lastReadingTs: null, lastReading: null, failuresInARow: 0, lastError: null };
   private running = false;
   private glancing: Promise<void> | null = null;
+  /** The minute reading under way, and a command (src/control/recirc.ts) under way. */
+  private reading: Promise<void> | null = null;
+  private commanding: Promise<unknown> | null = null;
 
   constructor(
     db: Db,
@@ -66,10 +69,19 @@ export class PlugReader {
   async tick(now: UnixSeconds): Promise<void> {
     if (this.running) return;
     this.running = true;
+    this.reading = this.readMinute(now).finally(() => {
+      this.running = false;
+      this.reading = null;
+    });
+    await this.reading;
+  }
+
+  private async readMinute(now: UnixSeconds): Promise<void> {
     try {
       const started = this.clock();
-      // The plug accepts one connection at a time: a look under way ends first.
+      // The plug accepts one connection at a time: a look or a command under way ends first.
       await this.glancing;
+      await this.commanding;
       let reading: PlugReading;
       let ts = now + Math.round((this.clock() - started) / 1000);
       for (;;) {
@@ -89,8 +101,25 @@ export class PlugReader {
       const message = (err as Error).message;
       if (this.state.failuresInARow === 0) this.log('warn', 'plug reading failed', { device: this.device, error: message });
       this.state = { ...this.state, failuresInARow: this.state.failuresInARow + 1, lastError: message };
+    }
+  }
+
+  /**
+   * Runs `fn` with the plug to itself: after the reading, look or command under way, and with the
+   * others waiting (a look is skipped). For the recirculation controller's switch commands.
+   */
+  async exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.glancing || this.reading || this.commanding) await (this.commanding ?? this.glancing ?? this.reading);
+    const work = fn();
+    const mine = work.then(
+      () => {},
+      () => {},
+    );
+    this.commanding = mine;
+    try {
+      return await work;
     } finally {
-      this.running = false;
+      if (this.commanding === mine) this.commanding = null;
     }
   }
 
@@ -102,7 +131,7 @@ export class PlugReader {
    */
   async glance(now: UnixSeconds, onW: number): Promise<void> {
     const before = this.state.lastReading;
-    if (this.running || this.glancing || before === null) return;
+    if (this.running || this.glancing || this.commanding || before === null) return;
     this.glancing = (async () => {
       try {
         const reading = await this.read(this.config, now);
