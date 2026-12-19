@@ -75,6 +75,27 @@ describe('car charging recognition', () => {
     assert.equal(s!.end, WINTER + 21 * 3600 + QUARTER);
   });
 
+  it('keeps one charge across a quarter that dips under the cars', () => {
+    // The battery stops discharging at 16:00 and SolarEdge puts part of that quarter's energy in
+    // the one before: split there, the first 2 hours would fit B and the rest only A.
+    const q = house(WINTER, 24, [[14, 22, 2.4]]);
+    q[16 * 4 - 1]!.kw = BASE + 2.4 + 1.4;
+    q[16 * 4]!.kw = BASE + 1.0;
+    const sessions = detectCharging(q, config);
+    assert.equal(sessions.length, 1);
+    const [s] = sessions;
+    assert.deepEqual({ car: s!.car, certainty: s!.certainty }, { car: 'A', certainty: 'sure' });
+    assert.equal(s!.start, WINTER + 14 * 3600);
+    assert.equal(s!.end, WINTER + 22 * 3600);
+    near(s!.kwh, 8 * 2.4 - (2.4 - 1.0) / 4, 1e-6);
+    near(s!.levelKw, 2.4);
+  });
+
+  it('keeps apart two charges with half an hour of house in between', () => {
+    const sessions = detectCharging(house(WINTER, 24, [[14, 16, 3.0], [16.5, 22, 2.4]]), config);
+    assert.equal(sessions.length, 2);
+  });
+
   it('takes 30–45 minutes only when perfectly flat at a car level', () => {
     assert.equal(detectCharging(house(WINTER, 24, [[20, 20.5, 2.4]]), config).length, 1);
     const q = house(WINTER, 24, [[20, 20.5, 2.4]]);

@@ -2,11 +2,12 @@
  * Electric-car charging recognised in the house consumption (photovoltaic quarters), after taking
  * away what is measured directly (the heating heat pump from the bus, the water heater from its
  * plug). A charge is a step at a car's power held flat for at least an hour, or 30–45 minutes
- * perfectly flat. Each full quarter counts the car's level and what is above it (oven, washer)
- * stays with the house. Each session gets the most likely car, by its energy first: a car cannot
- * take more than its battery, and among the cars that can, the one with the smallest battery fills
- * up most often. The power decides only between cars the energy cannot tell apart: at quarter-hour
- * resolution the plateau moves with whatever else runs, so close powers overlap.
+ * perfectly flat; two charges with a single quarter under the cars between them are one. Each full
+ * quarter counts the car's level and what is above it (oven, washer) stays with the house. Each
+ * session gets the most likely car, by its energy first: a car cannot take more than its battery,
+ * and among the cars that can, the one with the smallest battery fills up most often. The power
+ * decides only between cars the energy cannot tell apart: at quarter-hour resolution the plateau
+ * moves with whatever else runs, so close powers overlap.
  * Pure: no I/O.
  */
 import { HOME_TIME_ZONE, timeZoneOffsetSec } from './time.ts';
@@ -177,7 +178,7 @@ export function detectCharging(input: readonly HouseQuarter[], config: ChargingC
       ref = run;
     } else if (ref.length < MIN_RUN_Q) {
       const ev = inBandCar(run, over, cars, bands!);
-      if (ev.size > 0) found.push({ ev, plateau: [...ev.values()] });
+      if (ev.size > 0) found.push({ first, last, ev, plateau: [...ev.values()], full: fullOf(ev) });
       continue;
     }
 
@@ -212,9 +213,9 @@ export function detectCharging(input: readonly HouseQuarter[], config: ChargingC
       const kw = x >= level ? level : Math.max(0, x);
       if (kw > 0) ev.set(t, kw);
     }
-    if (ev.size > 0) found.push({ ev, plateau: full.length > 0 ? full : [level] });
+    if (ev.size > 0) found.push({ first, last, ev, plateau: full.length > 0 ? full : [level], full: fullOf(ev) });
   }
-  return found.map((f) => {
+  return joinDips(found, P).map((f) => {
     const s = describe(f, P);
     return { ...s, ...classify(s.carKw, s.kwh, cars) };
   });
@@ -258,9 +259,42 @@ function inBandCar(run: readonly UnixSeconds[], over: (t: UnixSeconds) => number
 }
 
 interface Found {
+  /** The run the session was found in, first and last quarter. */
+  first: UnixSeconds;
+  last: UnixSeconds;
   ev: Map<UnixSeconds, number>;
   /** Over the background, in the quarters where the car was on for the whole quarter. */
   plateau: number[];
+  /** The quarters where the car was on throughout: the steps are measured at the first and the last. */
+  full: UnixSeconds[];
+}
+
+/** The quarters at the session's top power, in order. */
+function fullOf(ev: ReadonlyMap<UnixSeconds, number>): UnixSeconds[] {
+  const top = Math.max(...ev.values());
+  return [...ev.entries()].filter(([, kw]) => kw >= top - 1e-9).map(([ts]) => ts).sort((a, b) => a - b);
+}
+
+/**
+ * Sessions whose runs have a single quarter under the run threshold between them are one charge:
+ * a car does not pause for a quarter, but SolarEdge sometimes puts part of a quarter's energy in
+ * the one before (when the battery switches) and the plateau sinks for a quarter. Each part was
+ * recognised on its own, with its own background and level; that quarter is the end of the one and
+ * the start of the other, and counts once.
+ */
+function joinDips(found: readonly Found[], P: ReadonlyMap<UnixSeconds, number>): Found[] {
+  const joined: Found[] = [];
+  for (const f of found) {
+    const prev = joined.at(-1);
+    if (!prev || f.first !== prev.last + 2 * QUARTER || !P.has(prev.last + QUARTER)) {
+      joined.push(f);
+      continue;
+    }
+    const ev = new Map(prev.ev);
+    for (const [ts, kw] of f.ev) ev.set(ts, Math.max(ev.get(ts) ?? 0, kw));
+    joined[joined.length - 1] = { first: prev.first, last: f.last, ev, plateau: [...prev.plateau, ...f.plateau], full: [...prev.full, ...f.full] };
+  }
+  return joined;
 }
 
 type Unassigned = Omit<ChargingSession, 'car' | 'certainty'>;
@@ -272,8 +306,7 @@ type Unassigned = Omit<ChargingSession, 'car' | 'certainty'>;
  */
 function describe(f: Found, P: ReadonlyMap<UnixSeconds, number>): Unassigned {
   const quarters = [...f.ev.entries()].sort((a, b) => a[0] - b[0]).map(([ts, kw]) => ({ ts, kw }));
-  const top = Math.max(...quarters.map((q) => q.kw));
-  const full = quarters.filter((q) => q.kw >= top - 1e-9).map((q) => q.ts);
+  const { full } = f;
   const levelKw = median(f.plateau);
   const values = [levelKw];
   // The quarter before the first full one is the partial one: the step is measured across both.

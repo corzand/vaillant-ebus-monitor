@@ -15,7 +15,7 @@ import { DHW_DEVICE } from '../tuya/reader.ts';
 import { correctGridWh, type GridCorrection } from './grid.ts';
 
 /** Bump when the recognition changes: the history is then recognised again at the next update. */
-export const CHARGING_RULES_VERSION = 1;
+export const CHARGING_RULES_VERSION = 2;
 /** Rewritten at each update: as far back as an update can fill a hole (src/solaredge/sync.ts). */
 const RECENT_SEC = 7 * 86_400;
 /** Read before the rewritten part, so that runs and their background are seen whole. */
