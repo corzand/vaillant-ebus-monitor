@@ -6,16 +6,16 @@ import type { Db } from '../store/db.ts';
 import { seriesHourly, seriesRaw } from '../store/queries.ts';
 import type { TariffProvider } from '../tariff/arera.ts';
 import { periodCost, type PeriodCost } from '../tariff/tariff.ts';
-import { DHW_DEVICE, plugRows } from '../tuya/reader.ts';
+import { DHW_DEVICE, plugRows, RADIATOR_DEVICE, type PlugDevice } from '../tuya/reader.ts';
 import { quarterAverages } from '../tuya/summary.ts';
 
 /**
  * The house and its parts over a span, for the dashboard: the photovoltaic quarters (SolarEdge,
- * corrected), the heat pump's power (bus), the water heater's (plug), the cars' charging and the
- * grid cost, summed on the server so that a year is a few kB instead of 35 000 quarters.
+ * corrected), the heat pump's power (bus), the water heater's and the electric radiator's (plugs),
+ * the cars' charging and the grid cost, summed on the server so that a year is a few kB instead of 35 000 quarters.
  */
 
-/** Up to this span the heat pump and the water heater come from minute readings, beyond from hourly (quarter) averages. */
+/** Up to this span the heat pump and the plugs come from minute readings, beyond from hourly (quarter) averages. */
 const MINUTE_SPAN_SEC = 2 * 24 * 3600;
 
 export interface EnergyDeps {
@@ -24,6 +24,17 @@ export interface EnergyDeps {
   tariff?: TariffProvider;
   /** The water heater's plug is read (its readings are in the database). */
   waterHeater: boolean;
+  /** The same for the electric radiator's Shelly. */
+  radiator: boolean;
+}
+
+/** Average power (kW) of a plug in each of the quarters `ts`; null where it was not read. */
+function plugKw(db: Db, device: PlugDevice, from: UnixSeconds, to: UnixSeconds, ts: readonly UnixSeconds[], minutes: boolean): (number | null)[] {
+  const plug = plugRows(db, device, from, to);
+  if (minutes) return quarterAveragesOf({ ts: plug.map((p) => p.ts), values: plug.map((p) => p.powerW / 1000), resolution: 'raw' }, ts);
+  const avg = quarterAverages(plug);
+  const byQuarter = new Map(avg.ts.map((q, i) => [q, avg.avgW[i]! / 1000]));
+  return ts.map((q) => byQuarter.get(q) ?? null);
 }
 
 /** The quarters of [from, to) with everything known of them, and the period's bill (null without a tariff). */
@@ -40,17 +51,8 @@ export function houseQuarters(deps: EnergyDeps, from: UnixSeconds, to: UnixSecon
     // No heat-pump readings at all (e.g. no column yet): the heating part stays unknown.
   }
 
-  let hotWater: (number | null)[] | null = null;
-  if (deps.waterHeater) {
-    const plug = plugRows(deps.db, DHW_DEVICE, from, to);
-    if (minutes) {
-      hotWater = quarterAveragesOf({ ts: plug.map((p) => p.ts), values: plug.map((p) => p.powerW / 1000), resolution: 'raw' }, ts);
-    } else {
-      const avg = quarterAverages(plug);
-      const byQuarter = new Map(avg.ts.map((q, i) => [q, avg.avgW[i]! / 1000]));
-      hotWater = ts.map((q) => byQuarter.get(q) ?? null);
-    }
-  }
+  const hotWater = deps.waterHeater ? plugKw(deps.db, DHW_DEVICE, from, to, ts, minutes) : null;
+  const radiator = deps.radiator ? plugKw(deps.db, RADIATOR_DEVICE, from, to, ts, minutes) : null;
 
   const billed = deps.tariff ? periodCost(deps.tariff.current(), rows, from, to) : null;
   const quarters = rows.map((r, i): HouseQuarter => ({
@@ -63,7 +65,8 @@ export function houseQuarters(deps: EnergyDeps, from: UnixSeconds, to: UnixSecon
     dischargeWh: r.dischargeWh,
     batterySoe: r.batterySoe,
     heatingKw: heating[i] ?? null,
-    hotWaterKw: hotWater ? (hotWater[i] ?? null) : null,
+    hotWaterKw: hotWater?.[i] ?? null,
+    radiatorKw: radiator?.[i] ?? null,
     ev: r.ev,
     costEur: billed ? (billed.perQuarter[i] ?? null) : null,
   }));
@@ -81,6 +84,7 @@ export function energyAnswer(deps: EnergyDeps, from: UnixSeconds, to: UnixSecond
     /** End of the last quarter with a complete balance; null without any. */
     until: last ? last.ts + 900 : null,
     waterHeater: deps.waterHeater,
+    radiator: deps.radiator,
     bars: houseBars(quarters, chosen, cars),
     totals: houseTotals(quarters, cars, from),
     cost,

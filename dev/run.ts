@@ -6,7 +6,8 @@
  * - a synthetic photovoltaic system (SolarEdge table) over the same days; with fake credentials
  *   and no token the app never calls SolarEdge, it only shows that the link is not authorized.
  * - fake water-heater and recirculation-pump plugs (Tuya protocol) on ports 8098 and 8097, with 7 days
- *   of minute readings; the pump is stuck on for 40 minutes once, to show the alert.
+ *   of minute readings; the pump is stuck on for 40 minutes once, to show the alert;
+ * - a fake Shelly with the electric radiator on port 8096, with the same 7 days.
  * Delete ./data/dev.db to regenerate the history.
  */
 import { existsSync, mkdirSync } from 'node:fs';
@@ -21,8 +22,9 @@ import { runHourTotals } from '../src/report/period.ts';
 import { buildDailyReport } from '../src/report/build.ts';
 import { storeWeather } from '../src/weather/open-meteo.ts';
 import { storeQuarters } from '../src/solaredge/sync.ts';
-import { DHW_DEVICE, RECIRC_DEVICE, storePlugReading } from '../src/tuya/reader.ts';
+import { DHW_DEVICE, RADIATOR_DEVICE, RECIRC_DEVICE, storePlugReading } from '../src/tuya/reader.ts';
 import { storeMotion, storePipeTemp } from '../src/recirc/store.ts';
+import { FakeShelly } from '../test/support/fake-shelly.ts';
 import { FakeTuyaPlug } from '../test/support/fake-tuya.ts';
 import { openDb, transaction } from '../src/store/db.ts';
 import { insertEvent } from '../src/store/queries.ts';
@@ -53,6 +55,7 @@ const DEV_TARIFF: Record<string, string> = {
 for (const [name, value] of Object.entries(DEV_TARIFF)) process.env[name] ??= value;
 const FAKE_PLUG_PORT = 8098;
 const FAKE_PUMP_PORT = 8097;
+const FAKE_SHELLY_PORT = 8096;
 const fakePlug = new FakeTuyaPlug();
 const fakePump = new FakeTuyaPlug('fedcba9876543210', 'bf00000000000000000def');
 process.env['TUYA_DHW_HOST'] ??= '127.0.0.1';
@@ -63,6 +66,9 @@ process.env['TUYA_RECIRC_HOST'] ??= '127.0.0.1';
 process.env['TUYA_RECIRC_PORT'] ??= String(FAKE_PUMP_PORT);
 process.env['TUYA_RECIRC_ID'] ??= fakePump.deviceId;
 process.env['TUYA_RECIRC_KEY'] ??= fakePump.key.toString();
+const fakeShelly = new FakeShelly();
+process.env['SHELLY_RADIATOR_HOST'] ??= '127.0.0.1';
+process.env['SHELLY_RADIATOR_PORT'] ??= String(FAKE_SHELLY_PORT);
 const dbPath = process.env['DB_PATH'];
 
 const now = Math.floor(Date.now() / 1000);
@@ -170,6 +176,23 @@ function pumpW(ts: number): number {
   return [7 * 60 + 10, 8 * 60 + 25, 12 * 60 + 40, 19 * 60 + 5, 21 * 60 + 50].some((s) => minute >= s && minute < s + 5) ? 11 : 0;
 }
 
+/** Simulated electric radiator: on from 6:30 to 8:30 and from 19:00 to 22:00, its thermostat heating 17 minutes in 40 at 500 W. */
+const radiatorOn = (ts: number): boolean => {
+  const d = new Date(ts * 1000);
+  const minute = d.getHours() * 60 + d.getMinutes();
+  return (minute >= 390 && minute < 510) || (minute >= 1140 && minute < 1320);
+};
+const radiatorW = (ts: number): number => (!radiatorOn(ts) ? 0 : Math.floor(ts / 60) % 40 < 17 ? 500 : 1.8);
+
+function seedRadiator(): void {
+  const db = openDb(dbPath);
+  if (db.prepare('SELECT 1 FROM plug WHERE device = ? LIMIT 1').get(RADIATOR_DEVICE)) return db.close();
+  transaction(db, () => {
+    for (let t = Math.floor(origin / 60) * 60; t < now - 60; t += 60) storePlugReading(db, RADIATOR_DEVICE, t, { powerW: radiatorW(t), voltageV: null, currentA: null });
+  });
+  db.close();
+}
+
 function seedWaterHeater(): void {
   const db = openDb(dbPath);
   if ((db.prepare('SELECT COUNT(*) AS n FROM plug').get() as { n: number }).n > 0) return db.close();
@@ -219,13 +242,16 @@ async function startFakePlug(): Promise<void> {
     const powerW = waterHeaterW(t);
     fakePlug.dps = { '18': Math.round((powerW / 233) * 1000), '19': Math.round(powerW * 10), '20': 2330 };
     const pump = pumpW(t);
+    fakeShelly.on = radiatorOn(t);
+    fakeShelly.powerW = radiatorW(t);
     fakePump.dps = { '18': Math.round((pump / 235) * 1000), '19': Math.round(pump * 10), '20': 2350 };
   };
   update();
   setInterval(update, 10_000).unref();
   await fakePlug.start(FAKE_PLUG_PORT);
   await fakePump.start(FAKE_PUMP_PORT);
-  console.log(`Fake plugs on 127.0.0.1:${FAKE_PLUG_PORT} (water heater) and :${FAKE_PUMP_PORT} (recirculation)`);
+  await fakeShelly.start(FAKE_SHELLY_PORT);
+  console.log(`Fake plugs on 127.0.0.1:${FAKE_PLUG_PORT} (water heater), :${FAKE_PUMP_PORT} (recirculation) and :${FAKE_SHELLY_PORT} (Shelly, electric radiator)`);
 }
 
 async function startFakeEbusd(): Promise<void> {
@@ -250,6 +276,7 @@ async function startFakeEbusd(): Promise<void> {
 if (!existsSync(dbPath)) seedHistory();
 seedSolar();
 seedWaterHeater();
+seedRadiator();
 seedRecircProbe();
 await startFakePlug();
 await startFakeEbusd();

@@ -12,11 +12,12 @@
   import type { CyclesAnswer, EnergyAnswer, PeriodSummary, Series, StoredEvent } from '../lib/types';
   import Cycles from './heating/Cycles.svelte';
   import DaysTable from './heating/DaysTable.svelte';
+  import Radiator from './heating/Radiator.svelte';
   import Totals from './heating/Totals.svelte';
 
   /**
    * Riscaldamento (aroTHERM): the figures of the period, the days, the charts, the cycles, the
-   * anomalies, the days table and the settings ("Adesso" is above the period bar, heating/Now.svelte). Each part loads on its own, so a slow one does not hold the others.
+   * anomalies, the days table and the settings, and the electric radiator when there is one ("Adesso" is above the period bar, heating/Now.svelte). Each part loads on its own, so a slow one does not hold the others.
    */
   const TEMP: Line[] = [
     { key: 'flowTemp', color: '--flow' },
@@ -39,7 +40,7 @@
   let events = $state<StoredEvent[]>([]);
   /** The readings with the span they were asked for: the charts redraw once, when both are new. */
   let charts = $state<{ series: Series; span: { from: number; to: number } } | null>(null);
-  let cost = $state<{ eur: number; kwh: number | null } | null | undefined>(undefined);
+  let cost = $state<{ eur: number; kwh: number | null; radiatorEur: number } | null | undefined>(undefined);
   /** The period compared with: its summary and days; null while there is no comparison or it loads. */
   let other = $state<{ summary: PeriodSummary; days: HeatingDay[]; from: number } | null>(null);
   let errors = $state<Record<string, string>>({});
@@ -88,7 +89,7 @@
     fetch(`/api/energy?${q}&bucket=day`)
       .then(async (r) => (r.ok ? ((await r.json()) as EnergyAnswer) : null))
       .then(
-        (e) => !stale && (cost = e?.totals.eur ? { eur: e.totals.eur.heating, kwh: e.totals.heatPump?.kwh ?? null } : null),
+        (e) => !stale && (cost = e?.totals.eur ? { eur: e.totals.eur.heating, kwh: e.totals.heatPump?.kwh ?? null, radiatorEur: e.totals.eur.radiator } : null),
         () => !stale && (cost = null),
       );
     return () => {
@@ -193,6 +194,8 @@
     <DaysTable {days} />
   {/if}
 </section>
+
+<Radiator cost={cost ? cost.radiatorEur : cost} />
 
 <section aria-labelledby="params-title">
   <h2 id="params-title">Impostazioni</h2>

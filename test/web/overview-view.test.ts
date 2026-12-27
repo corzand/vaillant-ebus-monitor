@@ -54,6 +54,7 @@ describe('overview texts', () => {
       href: '#/acqua-calda',
     });
     assert.equal(problemView({ kind: 'plug', device: 'recirc', lastReadingTs: null }, now, at).text, 'La presa del ricircolo non ha ancora risposto');
+    assert.deepEqual(problemView({ kind: 'plug', device: 'radiator', lastReadingTs: now - 1200 }, now, at), { tone: 'warn', text: 'Lo Shelly del termosifone non risponde da 20 min', href: '#/riscaldamento' });
     assert.equal(problemView({ kind: 'flush', error: 'disk full' }, now, at).tone, 'bad');
   });
 });

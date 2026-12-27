@@ -19,7 +19,7 @@ import { createNotifier } from './notify/notifier.ts';
 import { TokenFile } from './solaredge/client.ts';
 import { ChargingTagger } from './solaredge/charging.ts';
 import { SolarSync } from './solaredge/sync.ts';
-import { DHW_DEVICE, PlugReader, RECIRC_DEVICE } from './tuya/reader.ts';
+import { DHW_DEVICE, PlugReader, RADIATOR_DEVICE, RECIRC_DEVICE } from './tuya/reader.ts';
 import { RecircInputs } from './recirc/inputs.ts';
 import { RecircController } from './control/recirc.ts';
 import { openDb } from './store/db.ts';
@@ -56,6 +56,7 @@ const recircInputs = config.recirc ? new RecircInputs(db, config.recirc, log) : 
 const plugs = {
   ...(config.plugs.dhw ? { dhw: new PlugReader(db, DHW_DEVICE, config.plugs.dhw, log) } : {}),
   ...(config.plugs.recirc ? { recirc: new PlugReader(db, RECIRC_DEVICE, config.plugs.recirc, log) } : {}),
+  ...(config.plugs.radiator ? { radiator: new PlugReader(db, RADIATOR_DEVICE, config.plugs.radiator, log) } : {}),
 };
 // The recirculation routine (the app's only plug write, RECIRC_CONTROL=on): idle until turned on in the dashboard.
 const recircControl =

@@ -93,3 +93,16 @@ describe('recirculation control settings', () => {
     assert.throws(() => loadConfig({ ...recirc, ...dhw, TUYA_RECIRC_HOST: '10.0.0.3', RECIRC_CONTROL: 'on' }), /different plug/);
   });
 });
+
+describe('electric radiator settings', () => {
+  it('is read only with an address, on port 80 unless said otherwise', () => {
+    assert.equal(loadConfig({}).plugs.radiator, undefined);
+    assert.deepEqual(loadConfig({ SHELLY_RADIATOR_HOST: '10.0.0.4' }).plugs.radiator, { host: '10.0.0.4', port: 80, timeoutMs: 3000 });
+  });
+
+  it('refuses an address with a path or a query: a GET can switch a Shelly', () => {
+    for (const host of ['10.0.0.4/relay/0?turn=on', 'http://10.0.0.4', '10.0.0.4:81', 'user@10.0.0.4']) {
+      assert.throws(() => loadConfig({ SHELLY_RADIATOR_HOST: host }), /a name or an IP address/, host);
+    }
+  });
+});

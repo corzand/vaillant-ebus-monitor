@@ -12,7 +12,7 @@ export type Problem =
   | { kind: 'anomaly'; anomaly: string; count: number; lastTs: number }
   | { kind: 'solar_unauthorized' }
   | { kind: 'solar_stale'; lastQuarterTs: number | null }
-  | { kind: 'plug'; device: 'dhw' | 'recirc'; lastReadingTs: number | null };
+  | { kind: 'plug'; device: 'dhw' | 'recirc' | 'radiator'; lastReadingTs: number | null };
 
 export const ANOMALY_LABELS: Record<string, string> = {
   short_cycle: 'ciclo corto del compressore',
@@ -24,6 +24,12 @@ export const ANOMALY_LABELS: Record<string, string> = {
   heater_on: 'resistenza elettrica accesa',
   controller_error: 'errore della centralina',
 };
+
+const PLUGS = {
+  dhw: { name: "La presa dell'acqua calda", href: '#/acqua-calda' },
+  recirc: { name: 'La presa del ricircolo', href: '#/acqua-calda' },
+  radiator: { name: 'Lo Shelly del termosifone', href: '#/riscaldamento' },
+} as const;
 
 const number = (v: number, digits: number) => v.toLocaleString('it-IT', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
@@ -69,9 +75,9 @@ export function problemView(p: Problem, now: number, at: (ts: number) => string)
         href: '#/energia',
       };
     case 'plug': {
-      const name = p.device === 'dhw' ? "La presa dell'acqua calda" : 'La presa del ricircolo';
+      const { name, href } = PLUGS[p.device];
       const since = p.lastReadingTs === null ? 'non ha ancora risposto' : `non risponde da ${ago(now - p.lastReadingTs)}`;
-      return { tone: 'warn', text: `${name} ${since}`, href: '#/acqua-calda' };
+      return { tone: 'warn', text: `${name} ${since}`, href };
     }
   }
 }

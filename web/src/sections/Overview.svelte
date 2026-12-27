@@ -7,6 +7,7 @@
   import { api, at, dateTime, fmt, withUnit } from '../lib/dom';
   import { setPeriod } from '../lib/state';
   import type { OverviewAnswer } from '../lib/types';
+  import { radiatorState } from '../radiator-view';
   import { euroShort, heatPumpToday, kwh, problemView, versus } from '../overview-view';
 
   /**
@@ -37,7 +38,7 @@
   const problems = $derived(data ? data.problems.map((p) => problemView(p, data!.now, at)) : []);
   const heat = $derived(data ? heatPumpToday(data.heatPump.today, data.heatPump.yesterday) : null);
   const house = $derived(data?.house ?? null);
-  const parts = $derived(data ? partsOf(data.cars, data.waterHeater) : []);
+  const parts = $derived(data ? partsOf(data.cars, data.waterHeater, data.radiator !== null) : []);
   const bars = $derived(
     (data?.last24h?.bars ?? [])
       .filter((b) => b.quarters > 0)
@@ -91,6 +92,10 @@
           href="#/acqua-calda"
         />
       {/if}
+      {#if data.radiator}
+        {@const r = radiatorState(data.radiator.powerW, data.radiator.on)}
+        <Card label="Termosifone elettrico" value={r.value} sub={r.sub} tone={r.heating ? 'on' : undefined} href="#/riscaldamento" />
+      {/if}
       <Card label="Esterna" value={withUnit(v('outdoorTemp'), '°C')} sub={`aria in ingresso ${withUnit(v('airInletTemp'), '°C')}`} href="#/riscaldamento" />
     </div>
   </section>
@@ -103,6 +108,9 @@
       {/if}
       {#if data.dhw}
         <Card label="Acqua calda" value={kwh(data.dhw.todayKwh)} sub={versus(data.dhw.todayKwh, data.dhw.yesterdayKwh, kwh)} href="#/acqua-calda" />
+      {/if}
+      {#if data.radiator}
+        <Card label="Termosifone elettrico" value={kwh(data.radiator.todayKwh)} sub={versus(data.radiator.todayKwh, data.radiator.yesterdayKwh, kwh)} href="#/riscaldamento" />
       {/if}
       {#if house?.today && house.yesterday}
         {@const t = house.today}

@@ -8,12 +8,12 @@ const SEASON = local(2026, 10, 1);
 
 describe('dashboard: Energia e spesa', () => {
   it('stacks heat pumps, cars and the rest, each with where to look closer', () => {
-    const parts = partsOf(['A', 'B'], true);
-    assert.deepEqual(parts.map((p) => p.id), ['heating', 'hotWater', 'car:A', 'car:B', 'rest']);
-    assert.deepEqual(parts.map((p) => p.href), ['#/riscaldamento', '#/acqua-calda', '#/energia/ricariche?auto=A', '#/energia/ricariche?auto=B', null]);
-    const values = { heating: 1, hotWater: 2, cars: { A: 3 }, rest: 4 };
-    assert.deepEqual(parts.map((p) => p.value(values)), [1, 2, 3, 0, 4]);
-    assert.deepEqual(partsOf([], false).map((p) => p.id), ['heating', 'rest'], 'no water heater, no cars');
+    const parts = partsOf(['A', 'B'], true, true);
+    assert.deepEqual(parts.map((p) => p.id), ['heating', 'hotWater', 'radiator', 'car:A', 'car:B', 'rest']);
+    assert.deepEqual(parts.map((p) => p.href), ['#/riscaldamento', '#/acqua-calda', '#/riscaldamento', '#/energia/ricariche?auto=A', '#/energia/ricariche?auto=B', null]);
+    const values = { heating: 1, hotWater: 2, radiator: 5, cars: { A: 3 }, rest: 4 };
+    assert.deepEqual(parts.map((p) => p.value(values)), [1, 2, 5, 3, 0, 4]);
+    assert.deepEqual(partsOf([], false, false).map((p) => p.id), ['heating', 'rest'], 'no water heater, no radiator, no cars');
   });
 
   it('gives the grid share of a part, never above 1 and none without energy', () => {

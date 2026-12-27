@@ -18,8 +18,8 @@ import { lastScan } from '../offers/scan.ts';
 import { cyclesAnswer } from './cycles.ts';
 import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
 import { overviewAnswer } from './overview.ts';
-import { DHW_DEVICE, plugRows, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
-import { dhwDays, quarterAverages, summarizeDhw, summarizeRecirc } from '../tuya/summary.ts';
+import { DHW_DEVICE, plugRows, RADIATOR_DEVICE, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
+import { dhwDays, quarterAverages, radiatorDays, summarizeDhw, summarizeRadiator, summarizeRecirc, type PlugRow } from '../tuya/summary.ts';
 import type { Db } from '../store/db.ts';
 import { insertEvent, latestRow, listDailyReports, listEvents, seriesHourly, seriesRaw, type Series } from '../store/queries.ts';
 import type { Store } from '../store/store.ts';
@@ -55,8 +55,8 @@ export interface WebDeps {
   cars?: readonly string[];
   /** The electricity tariff in use: the grid quarters get their cost; unset = no cost. */
   tariff?: TariffProvider;
-  /** Plugs of the water heater and of its recirculation pump; each unset = not configured. */
-  plugs?: { dhw?: PlugReader; recirc?: PlugReader };
+  /** Plugs of the water heater, of its recirculation pump and of the electric radiator; each unset = not configured. */
+  plugs?: { dhw?: PlugReader; recirc?: PlugReader; radiator?: PlugReader };
   /** Pipe probe and bathroom motion for the recirculation; unset = not read. */
   recirc?: RecircInputs;
   /** The recirculation routine (RECIRC_CONTROL=on); unset = not available. */
@@ -131,7 +131,7 @@ export function createWebServer(deps: WebDeps): Server {
           pending: deps.store.pendingRows('process'),
           solar: deps.solar ? { energy: energyDeps(deps, deps.solar), authorized: deps.solar.status(current).authorized } : null,
           cars: deps.cars ?? [],
-          plugs: { ...(plugs.dhw ? { dhw: plugs.dhw.status() } : {}), ...(plugs.recirc ? { recirc: plugs.recirc.status() } : {}) },
+          plugs: { ...(plugs.dhw ? { dhw: plugs.dhw.status() } : {}), ...(plugs.recirc ? { recirc: plugs.recirc.status() } : {}), ...(plugs.radiator ? { radiator: plugs.radiator.status() } : {}) },
         },
         current,
       );
@@ -195,17 +195,13 @@ export function createWebServer(deps: WebDeps): Server {
       const { from, to } = span(url, 24 * 3600);
       const end = Math.min(to, nowSec());
       const rows = plugRows(deps.db, DHW_DEVICE, from, to);
-      const series =
-        to - from > RAW_SERIES_MAX_SEC
-          ? (({ ts, avgW }) => ({ resolution: 'quarter' as const, ts, powerW: avgW }))(quarterAverages(rows))
-          : { resolution: 'raw' as const, ts: rows.map((r) => r.ts), powerW: rows.map((r) => r.powerW) };
       const recirc = deps.plugs?.recirc;
       // Over more than two days, also day by day (the dashboard draws bars instead of the power).
-      const days = to - from > RAW_SERIES_MAX_SEC ? dhwDays(rows, [midnightAtOrBefore(from), ...localMidnights(from, end)].filter((m) => m < end), from, end) : null;
+      const days = to - from > RAW_SERIES_MAX_SEC ? dhwDays(rows, dayStarts(from, end), from, end) : null;
       return {
         status: dhw.status(),
         summary: summarizeDhw(rows, from, end),
-        series,
+        series: powerSeries(rows, to - from),
         days,
         recirc: recirc ? { status: recirc.status(), summary: summarizeRecirc(plugRows(deps.db, RECIRC_DEVICE, from, to), from, end) } : null,
         // The pipe probe and the motions, up to two days (beyond, the chart shows days, not minutes).
@@ -216,6 +212,20 @@ export function createWebServer(deps: WebDeps): Server {
               motions: to - from > RAW_SERIES_MAX_SEC ? null : motions(deps.db, from, to),
             }
           : null,
+      };
+    },
+    // Electric radiator from its Shelly, like the water heater: totals, power, and days over more than two.
+    'GET /api/radiator': (_req, url) => {
+      const radiator = deps.plugs?.radiator;
+      if (!radiator) throw new HttpError(404, 'Termosifone elettrico non configurato');
+      const { from, to } = span(url, 24 * 3600);
+      const end = Math.min(to, nowSec());
+      const rows = plugRows(deps.db, RADIATOR_DEVICE, from, to);
+      return {
+        status: radiator.status(),
+        summary: summarizeRadiator(rows, from, end),
+        series: powerSeries(rows, to - from),
+        days: to - from > RAW_SERIES_MAX_SEC ? radiatorDays(rows, dayStarts(from, end), from, end) : null,
       };
     },
     // The recirculation routine: its settings and state, for the dashboard.
@@ -376,12 +386,23 @@ function addNote(deps: WebDeps, body: unknown) {
   return { id, ts: when };
 }
 
+/** A plug's power for the charts: each reading up to two days, averages per quarter beyond. */
+function powerSeries(rows: readonly PlugRow[], spanSec: number): { resolution: 'raw' | 'quarter'; ts: UnixSeconds[]; powerW: number[] } {
+  if (spanSec <= RAW_SERIES_MAX_SEC) return { resolution: 'raw', ts: rows.map((r) => r.ts), powerW: rows.map((r) => r.powerW) };
+  const { ts, avgW } = quarterAverages(rows);
+  return { resolution: 'quarter', ts, powerW: avgW };
+}
+
+/** The local midnights that start the days of [from, end), the first at or before `from`. */
+const dayStarts = (from: UnixSeconds, end: UnixSeconds): UnixSeconds[] => [midnightAtOrBefore(from), ...localMidnights(from, end)].filter((m) => m < end);
+
 const BUCKETS: readonly Bucket[] = ['quarter', 'hour', 'day', 'month'];
 
 function energyDeps(deps: WebDeps, solar: SolarSync): EnergyDeps {
   return {
     db: deps.db,
     waterHeater: Boolean(deps.plugs?.dhw),
+    radiator: Boolean(deps.plugs?.radiator),
     ...(solar.gridCorrection ? { gridCorrection: solar.gridCorrection } : {}),
     ...(deps.tariff ? { tariff: deps.tariff } : {}),
   };

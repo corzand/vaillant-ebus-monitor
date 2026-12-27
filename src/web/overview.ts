@@ -6,13 +6,13 @@ import { lastScan } from '../offers/scan.ts';
 import { buildToday } from '../report/today.ts';
 import type { Db } from '../store/db.ts';
 import { listEvents, type StoredEvent } from '../store/queries.ts';
-import { DHW_DEVICE, plugRows, type PlugStatus } from '../tuya/reader.ts';
-import { summarizeDhw } from '../tuya/summary.ts';
+import { DHW_DEVICE, plugRows, RADIATOR_DEVICE, type PlugDevice, type PlugStatus } from '../tuya/reader.ts';
+import { summarizeDhw, summarizeRadiator } from '../tuya/summary.ts';
 import { houseQuarters, type EnergyDeps } from './energy.ts';
 
 /**
  * `GET /api/overview`: what the dashboard's first page shows, in one answer. Whether everything is
- * in order, the heat pump and water heater right now, today against yesterday at the same
+ * in order, the heat pump, water heater and electric radiator right now, today against yesterday at the same
  * time, the house over the last 24 hours, the latest offers scan and the latest events.
  */
 
@@ -44,7 +44,7 @@ export type Problem =
   | { kind: 'anomaly'; anomaly: string; count: number; lastTs: UnixSeconds }
   | { kind: 'solar_unauthorized' }
   | { kind: 'solar_stale'; lastQuarterTs: UnixSeconds | null }
-  | { kind: 'plug'; device: 'dhw' | 'recirc'; lastReadingTs: UnixSeconds | null };
+  | { kind: 'plug'; device: PlugDevice; lastReadingTs: UnixSeconds | null };
 
 /** The house over a part of a day: what the "Oggi" tiles compare. */
 export interface HouseDay {
@@ -70,7 +70,7 @@ export interface OverviewDeps {
   solar: { energy: EnergyDeps; authorized: boolean } | null;
   cars: readonly string[];
   /** States of the plugs that are configured. */
-  plugs: { dhw?: PlugStatus; recirc?: PlugStatus };
+  plugs: { [D in PlugDevice]?: PlugStatus };
 }
 
 const midnightOf = (ts: UnixSeconds): UnixSeconds => {
@@ -81,7 +81,7 @@ const midnightOf = (ts: UnixSeconds): UnixSeconds => {
 function houseDay(quarters: readonly HouseQuarter[], cars: readonly string[], from: UnixSeconds, to: UnixSeconds): HouseDay {
   const inSpan = quarters.filter((q) => q.ts >= from && q.ts < to);
   const t = houseTotals(inSpan, cars, from);
-  const eur = t.eur ? t.eur.heating + t.eur.hotWater + t.eur.rest + Object.values(t.eur.cars).reduce((a, v) => a + v, 0) : null;
+  const eur = t.eur ? t.eur.heating + t.eur.hotWater + t.eur.radiator + t.eur.rest + Object.values(t.eur.cars).reduce((a, v) => a + v, 0) : null;
   return {
     quarters: t.complete,
     houseKwh: t.houseKwh,
@@ -122,16 +122,17 @@ export function overviewAnswer(d: OverviewDeps, now: UnixSeconds) {
   const heatToday = buildToday(d.db, d.pending, now);
   const heatYesterday = buildToday(d.db, [], sameTimeYesterday(now));
 
-  // --- water heater ----------------------------------------------------------------------------
+  // --- water heater and electric radiator ------------------------------------------------------
   // The reader's state starts empty at each start of the app: until its first reading, the last one
   // stored stands in (a restart is not a silent plug).
-  const lastReading = (device: 'dhw' | 'recirc', status: PlugStatus): { ts: UnixSeconds | null; powerW: number | null } => {
+  const lastReading = (device: PlugDevice, status: PlugStatus): { ts: UnixSeconds | null; powerW: number | null } => {
     if (status.lastReadingTs !== null) return { ts: status.lastReadingTs, powerW: status.lastReading?.powerW ?? null };
     const row = d.db.prepare('SELECT ts, power_w AS powerW FROM plug WHERE device = ? ORDER BY ts DESC LIMIT 1').get(device) as { ts: number; powerW: number } | undefined;
     return { ts: row?.ts ?? null, powerW: row?.powerW ?? null };
   };
   let dhw = null;
-  for (const device of ['dhw', 'recirc'] as const) {
+  let radiator = null;
+  for (const device of ['dhw', 'recirc', 'radiator'] as const) {
     const status = d.plugs[device];
     if (!status) continue;
     const last = lastReading(device, status);
@@ -143,6 +144,19 @@ export function overviewAnswer(d: OverviewDeps, now: UnixSeconds) {
         lastReadingTs: last.ts,
         todayKwh: summarizeDhw(rows, today, now).kwh,
         yesterdayKwh: summarizeDhw(rows, yesterday, sameTimeYesterday(now)).kwh,
+      };
+    }
+    if (device === RADIATOR_DEVICE) {
+      const rows = plugRows(d.db, RADIATOR_DEVICE, yesterday, now + 1);
+      const before = summarizeRadiator(rows, yesterday, sameTimeYesterday(now));
+      radiator = {
+        powerW: last.ts !== null && now - last.ts <= PLUG_SILENT_SEC ? last.powerW : null,
+        /** The Shelly's relay; null until the app has read it. */
+        on: status.lastReading?.on ?? null,
+        lastReadingTs: last.ts,
+        todayKwh: summarizeRadiator(rows, today, now).kwh,
+        /** null on a day without readings (before the Shelly was added), not zero. */
+        yesterdayKwh: before.coverage > 0 ? before.kwh : null,
       };
     }
   }
@@ -193,6 +207,7 @@ export function overviewAnswer(d: OverviewDeps, now: UnixSeconds) {
       yesterday: { electricKwh: heatYesterday.electricKwh, compressorKwh: heatYesterday.compressorKwh, coverage: heatYesterday.coverage },
     },
     dhw,
+    radiator,
     cars: d.cars,
     waterHeater: Boolean(d.plugs.dhw),
     house,

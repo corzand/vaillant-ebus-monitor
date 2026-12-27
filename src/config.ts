@@ -8,6 +8,7 @@ import { PORTAL_URL } from './offers/portal.ts';
 import { ARERA_URL } from './tariff/arera.ts';
 import { parseSchedule, type KwhCharge, type Schedule, type Tariff, type YearCharge } from './tariff/tariff.ts';
 import type { PlugConfig } from './tuya/plug.ts';
+import type { ShellyConfig } from './shelly/meter.ts';
 import type { RecircInputsConfig } from './recirc/inputs.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
 
@@ -53,9 +54,10 @@ export interface Config {
   solarEdge: (SolarEdgeConfig & { tokenFile: string }) | undefined;
   /**
    * Tuya power-monitoring plugs read on the LAN (read only): the water heater (TUYA_DHW_*) and its
-   * recirculation pump (TUYA_RECIRC_*). A plug without settings is not read.
+   * recirculation pump (TUYA_RECIRC_*). The electric radiator is behind a Shelly with a power meter
+   * (SHELLY_RADIATOR_HOST), also only read. A device without settings is not read.
    */
-  plugs: { dhw?: PlugConfig; recirc?: PlugConfig };
+  plugs: { dhw?: PlugConfig; recirc?: PlugConfig; radiator?: ShellyConfig };
   /**
    * Hot-water recirculation (src/recirc/), read only: the probe on the hot pipe through Zigbee2MQTT
    * (RECIRC_PROBE_TOPIC on MQTT_URL) and motion in the bathroom from a Hue bridge (HUE_BRIDGE, HUE_KEY,
@@ -131,6 +133,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     plugs: {
       ...optional('dhw', plugConfig(env, 'TUYA_DHW')),
       ...optional('recirc', plugConfig(env, 'TUYA_RECIRC')),
+      ...optional('radiator', shellyConfig(env, 'SHELLY_RADIATOR')),
     },
     recirc: recircConfig(env),
     recircControl: recircControl(env),
@@ -270,6 +273,14 @@ function plugConfig(env: NodeJS.ProcessEnv, prefix: string): PlugConfig | undefi
   if (!host || !deviceId || !localKey) throw new Error(`${prefix}_HOST, ${prefix}_ID and ${prefix}_KEY go together`);
   if (Buffer.byteLength(localKey) !== 16) throw new Error(`${prefix}_KEY must be 16 characters`);
   return { host, port: int(env, `${prefix}_PORT`, 6668), deviceId, localKey, timeoutMs: int(env, `${prefix}_TIMEOUT_MS`, 3000) };
+}
+
+function shellyConfig(env: NodeJS.ProcessEnv, prefix: string): ShellyConfig | undefined {
+  const host = env[`${prefix}_HOST`];
+  if (!host) return undefined;
+  // The address ends in a URL: only a name or an IP address, never a path or a port.
+  if (!/^[A-Za-z0-9.-]+$/.test(host)) throw new Error(`${prefix}_HOST: expected a name or an IP address, got "${host}"`);
+  return { host, port: int(env, `${prefix}_PORT`, 80), timeoutMs: int(env, `${prefix}_TIMEOUT_MS`, 3000) };
 }
 
 function recircControl(env: NodeJS.ProcessEnv): boolean {
