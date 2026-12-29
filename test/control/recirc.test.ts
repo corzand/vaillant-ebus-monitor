@@ -9,11 +9,9 @@ import { DEFAULT_SETTINGS, saveSettings, type RecircSettings } from '../../src/r
 import { storePipeTemp } from '../../src/recirc/store.ts';
 import { openDb, type Db } from '../../src/store/db.ts';
 import { listEvents } from '../../src/store/queries.ts';
-import type { PlugConfig } from '../../src/tuya/plug.ts';
 import type { PlugReader, PlugStatus } from '../../src/tuya/reader.ts';
 
 const T0 = 1_797_436_800;
-const PLUG: PlugConfig = { host: 'recirc', port: 6668, deviceId: 'r', localKey: '0123456789abcdef', timeoutMs: 100 };
 const ON: RecircSettings = { ...DEFAULT_SETTINGS, enabled: true };
 
 /** The recirculation plug as the reader sees it: the switch sets the power, as the pump draws it. */
@@ -37,8 +35,7 @@ class FakePlug {
     return fn();
   }
 
-  readonly switchFn = async (config: PlugConfig, on: boolean): Promise<boolean | null> => {
-    assert.equal(config, PLUG, 'only the recirculation plug');
+  readonly switchPump = async (on: boolean): Promise<boolean | null> => {
     this.commands.push(on);
     if (this.failing > 0) {
       this.failing--;
@@ -60,12 +57,11 @@ describe('RecircController', () => {
     new RecircController({
       now: () => now,
       db,
-      plug: PLUG,
       reader: plug as unknown as PlugReader,
       motionStreaming: () => streaming,
       notifier: { send: async (subject) => void mails.push(subject) },
       log,
-      switchFn: plug.switchFn,
+      switchPump: plug.switchPump,
       sleep: async () => {},
     });
   const events = (kind: string) =>

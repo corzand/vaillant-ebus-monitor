@@ -8,6 +8,8 @@ import { PORTAL_URL } from './offers/portal.ts';
 import { ARERA_URL } from './tariff/arera.ts';
 import { parseSchedule, type KwhCharge, type Schedule, type Tariff, type YearCharge } from './tariff/tariff.ts';
 import type { PlugConfig } from './tuya/plug.ts';
+import type { Outlet } from './tuya/protocol35.ts';
+import type { StripConfig } from './tuya/strip.ts';
 import type { ShellyConfig } from './shelly/meter.ts';
 import type { RecircInputsConfig } from './recirc/inputs.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
@@ -59,6 +61,12 @@ export interface Config {
    */
   plugs: { dhw?: PlugConfig; recirc?: PlugConfig; radiator?: ShellyConfig };
   /**
+   * A Tuya power strip (TUYA_STRIP_*) feeding the water heater, its recirculation pump or both, in place
+   * of the plugs above: a device with an outlet on the strip is read there, whatever TUYA_DHW_* or
+   * TUYA_RECIRC_* say.
+   */
+  strip: StripConfig | undefined;
+  /**
    * Hot-water recirculation (src/recirc/), read only: the probe on the hot pipe through Zigbee2MQTT
    * (RECIRC_PROBE_TOPIC on MQTT_URL) and motion in the bathroom from a Hue bridge (HUE_BRIDGE, HUE_KEY,
    * HUE_MOTION_SENSOR). Unset without RECIRC_PROBE_TOPIC.
@@ -66,7 +74,8 @@ export interface Config {
   recirc: RecircInputsConfig | undefined;
   /**
    * RECIRC_CONTROL=on: the recirculation routine may switch the pump's plug (src/control/recirc.ts),
-   * when it is also turned on in the dashboard. Needs RECIRC_PROBE_TOPIC and TUYA_RECIRC_*.
+   * when it is also turned on in the dashboard. Needs RECIRC_PROBE_TOPIC and TUYA_RECIRC_*, or the
+   * pump's outlet on the strip.
    */
   recircControl: boolean;
   /**
@@ -135,6 +144,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...optional('recirc', plugConfig(env, 'TUYA_RECIRC')),
       ...optional('radiator', shellyConfig(env, 'SHELLY_RADIATOR')),
     },
+    strip: stripConfig(env),
     recirc: recircConfig(env),
     recircControl: recircControl(env),
     charging: chargingConfig(env),
@@ -275,6 +285,38 @@ function plugConfig(env: NodeJS.ProcessEnv, prefix: string): PlugConfig | undefi
   return { host, port: int(env, `${prefix}_PORT`, 6668), deviceId, localKey, timeoutMs: int(env, `${prefix}_TIMEOUT_MS`, 3000) };
 }
 
+function stripConfig(env: NodeJS.ProcessEnv): StripConfig | undefined {
+  const host = env['TUYA_STRIP_HOST'];
+  const localKey = env['TUYA_STRIP_KEY'];
+  if (!host && !localKey) return undefined;
+  if (!host || !localKey) throw new Error('TUYA_STRIP_HOST and TUYA_STRIP_KEY go together');
+  if (Buffer.byteLength(localKey) !== 16) throw new Error('TUYA_STRIP_KEY must be 16 characters');
+  const dhwOutlet = outlet(env, 'TUYA_STRIP_DHW_OUTLET');
+  const recircOutlet = outlet(env, 'TUYA_STRIP_RECIRC_OUTLET');
+  if (dhwOutlet === undefined && recircOutlet === undefined) throw new Error('TUYA_STRIP_HOST needs TUYA_STRIP_DHW_OUTLET or TUYA_STRIP_RECIRC_OUTLET');
+  // The water heater's outlet must never be the one switched.
+  if (dhwOutlet === recircOutlet) throw new Error('TUYA_STRIP_DHW_OUTLET and TUYA_STRIP_RECIRC_OUTLET must differ');
+  const recircW = Number(env['TUYA_STRIP_RECIRC_W'] || 7.5);
+  // Below 1 W the pump would never count as running (RECIRC_ON_W).
+  if (!(recircW >= 1 && recircW <= 200)) throw new Error('TUYA_STRIP_RECIRC_W: expected 1 to 200 W');
+  return {
+    host,
+    port: int(env, 'TUYA_STRIP_PORT', 6668),
+    localKey,
+    timeoutMs: int(env, 'TUYA_STRIP_TIMEOUT_MS', 3000),
+    ...optional('dhwOutlet', dhwOutlet),
+    ...optional('recircOutlet', recircOutlet),
+    recircW,
+  };
+}
+
+function outlet(env: NodeJS.ProcessEnv, name: string): Outlet | undefined {
+  const raw = env[name];
+  if (!raw) return undefined;
+  if (raw !== '1' && raw !== '2' && raw !== '3') throw new Error(`${name}: expected 1, 2 or 3, got "${raw}"`);
+  return Number(raw) as Outlet;
+}
+
 function shellyConfig(env: NodeJS.ProcessEnv, prefix: string): ShellyConfig | undefined {
   const host = env[`${prefix}_HOST`];
   if (!host) return undefined;
@@ -285,7 +327,10 @@ function shellyConfig(env: NodeJS.ProcessEnv, prefix: string): ShellyConfig | un
 
 function recircControl(env: NodeJS.ProcessEnv): boolean {
   if (env['RECIRC_CONTROL'] !== 'on') return false;
-  if (!env['RECIRC_PROBE_TOPIC'] || !env['TUYA_RECIRC_HOST']) throw new Error('RECIRC_CONTROL=on needs RECIRC_PROBE_TOPIC and TUYA_RECIRC_*');
+  const onStrip = Boolean(env['TUYA_STRIP_HOST'] && env['TUYA_STRIP_RECIRC_OUTLET']);
+  if (!env['RECIRC_PROBE_TOPIC'] || !(onStrip || env['TUYA_RECIRC_HOST'])) throw new Error('RECIRC_CONTROL=on needs RECIRC_PROBE_TOPIC and TUYA_RECIRC_* or TUYA_STRIP_RECIRC_OUTLET');
+  // On the strip, stripConfig has already checked that the two outlets differ.
+  if (onStrip) return true;
   // The water heater's plug must never be the one switched.
   if (env['TUYA_RECIRC_ID'] === env['TUYA_DHW_ID'] || env['TUYA_RECIRC_HOST'] === env['TUYA_DHW_HOST']) {
     throw new Error('RECIRC_CONTROL=on: TUYA_RECIRC_* must be a different plug from TUYA_DHW_*');

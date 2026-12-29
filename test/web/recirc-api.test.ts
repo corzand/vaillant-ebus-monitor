@@ -81,12 +81,11 @@ describe('recirculation routine API', () => {
     const reader = { status: () => ({ lastReadingTs: null, lastReading: null, failuresInARow: 0, lastError: null }), exclusive: (fn: () => Promise<unknown>) => fn() };
     const control = new RecircController({
       db,
-      plug: { host: 'h', port: 6668, deviceId: 'r', localKey: '0123456789abcdef', timeoutMs: 100 },
       reader: reader as unknown as PlugReader,
       motionStreaming: () => true,
       notifier: { send: async () => {} },
       log: silentLogger,
-      switchFn: async (_c, on) => (commands.push(on), on),
+      switchPump: async (on) => (commands.push(on), on),
     });
     ({ server, base } = await serve(db, control));
   });

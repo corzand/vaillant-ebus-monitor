@@ -15,7 +15,7 @@ Monitoraggio di una pompa di calore **Vaillant aroTHERM** con centralina **multi
   - il "regime basso" della pompa di calore (circa 0,3 kW invece di 0,5–0,6).
 - **Dashboard** web (Svelte 5 e uPlot, in `web/`, un pacchetto a sé) e **report email delle 8** con l'API di Resend.
 - **Monitoraggio:** battiti verso Healthchecks.io per l'app e per il bus.
-- **Acqua calda (facoltativo):** consumi, cicli del compressore e accensioni della resistenza di una pompa di calore per l'acqua calda, letti ogni minuto da una presa Tuya con misura di potenza in rete locale, in sola lettura ([`src/tuya/`](src/tuya/)). Con una seconda presa sulla pompa di ricircolo: avvii della pompa e un avviso se resta accesa oltre 20 minuti.
+- **Acqua calda (facoltativo):** consumi, cicli del compressore e accensioni della resistenza di una pompa di calore per l'acqua calda, letti ogni minuto da una presa Tuya con misura di potenza in rete locale, in sola lettura ([`src/tuya/`](src/tuya/)). Con una seconda presa sulla pompa di ricircolo: avvii della pompa e un avviso se resta accesa oltre 20 minuti. Al posto delle due prese va bene anche una ciabatta Tuya con un interruttore per presa e un solo misuratore (`TUYA_STRIP_*`).
 - **Termosifone elettrico (facoltativo):** potenza, energia, tempo in cui scalda e quota della spesa di un termosifone dietro uno Shelly con misura di potenza (prima generazione, per esempio Shelly 1PM), letto ogni minuto in rete locale, in sola lettura ([`src/shelly/`](src/shelly/)).
 - **Fotovoltaico (facoltativo):** produzione, scambio con la rete e batterie di un impianto SolarEdge, a quarti d'ora, dall'API cloud in sola lettura ([`src/solaredge/`](src/solaredge/), impostazioni in [`deploy/.env.example`](deploy/.env.example)). Ne ricava il consumo della casa.
 - **Stanze:** strumenti per leggere in ascolto passivo il bus RS485 dei termostati Eurotherm Smartcomfort ([`docs/eurotherm.md`](docs/eurotherm.md)).
@@ -29,7 +29,7 @@ L'app legge l'API HTTP di ebusd solo con `GET` e non pubblica mai su MQTT. Le un
 | `CLOCK_SYNC=on` | data e ora della VRC 700 dopo un'interruzione di corrente (la centralina non ha batteria) |
 | `RESTART_TEST=on` | una prova a tempo del modo operativo della ZONE 1 (Spento ↔ Giorno) |
 | `MODULATION_TEST=on` | una prova di 4 giorni di curva, temperatura giorno e attivazione ambiente, poi il ritorno ai valori di prima |
-| `RECIRC_CONTROL=on` | fuori dal bus: l'interruttore della presa Tuya della pompa di ricircolo dell'acqua calda (`TUYA_RECIRC_*`), e nient'altro. Serve anche accendere la routine dalla dashboard (Acqua calda), dove si cambiano le regole |
+| `RECIRC_CONTROL=on` | fuori dal bus: l'interruttore della presa Tuya della pompa di ricircolo dell'acqua calda (`TUYA_RECIRC_*`, o la sua presa sulla ciabatta `TUYA_STRIP_*`), e nient'altro. Serve anche accendere la routine dalla dashboard (Acqua calda), dove si cambiano le regole |
 
 Ogni scrittore accetta solo i propri comandi esatti e controlla l'esito di ogni scrittura. Le ultime due erano prove fatte su un impianto preciso, con i suoi valori di partenza: leggi il codice prima di attivarle sul tuo. Scrivere sulla centralina è a tuo rischio.
 

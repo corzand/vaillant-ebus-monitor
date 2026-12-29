@@ -3,6 +3,7 @@ import type { Logger } from '../log.ts';
 import { readShelly, type ShellyConfig } from '../shelly/meter.ts';
 import type { Db } from '../store/db.ts';
 import { readPlug, type PlugConfig, type PlugReading } from './plug.ts';
+import type { Meter } from './strip.ts';
 import type { PlugRow } from './summary.ts';
 
 /** Names of the devices in the `plug` table: the water heater, its recirculation pump, the electric radiator. */
@@ -11,10 +12,11 @@ export const RECIRC_DEVICE = 'recirc';
 export const RADIATOR_DEVICE = 'radiator';
 export type PlugDevice = typeof DHW_DEVICE | typeof RECIRC_DEVICE | typeof RADIATOR_DEVICE;
 
-/** A Tuya plug, or a Shelly with a meter: the same reader stores both. */
-export type MeterConfig = PlugConfig | ShellyConfig;
+/** A Tuya plug, a Shelly with a meter or an outlet of a power strip: the same reader stores them all. */
+export type MeterConfig = PlugConfig | ShellyConfig | Meter;
 
-const readMeter = (config: MeterConfig, now: number): Promise<PlugReading> => ('localKey' in config ? readPlug(config, now) : readShelly(config));
+const readMeter = (config: MeterConfig, now: number): Promise<PlugReading> =>
+  'read' in config ? config.read() : 'localKey' in config ? readPlug(config, now) : readShelly(config);
 
 export interface PlugStatus {
   lastReadingTs: UnixSeconds | null;
