@@ -14,6 +14,7 @@ describe('Eventi: filters', () => {
     assert.ok(inFilter('modulation_test', 'settings'));
     assert.ok(inFilter('anomaly', 'anomalies'));
     assert.ok(inFilter('recirc_long', 'anomalies'));
+    assert.ok(inFilter('dhw_outlet', 'anomalies'));
     assert.ok(inFilter('bus_down', 'system'));
     assert.ok(inFilter('deploy', 'all'));
     assert.ok(!inFilter('cycle', 'all'), 'cycles have their own list');

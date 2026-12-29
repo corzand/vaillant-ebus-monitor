@@ -21,8 +21,10 @@ import { ChargingTagger } from './solaredge/charging.ts';
 import { SolarSync } from './solaredge/sync.ts';
 import { switchPlug } from './tuya/plug.ts';
 import { DHW_DEVICE, PlugReader, RADIATOR_DEVICE, RECIRC_DEVICE } from './tuya/reader.ts';
+import { RecircAlert } from './tuya/recirc-alert.ts';
 import { PowerStrip } from './tuya/strip.ts';
 import { RecircInputs } from './recirc/inputs.ts';
+import { OutletGuard } from './control/outlet-guard.ts';
 import { RecircController } from './control/recirc.ts';
 import { openDb } from './store/db.ts';
 import { Store } from './store/store.ts';
@@ -64,7 +66,7 @@ const plugs = {
   ...(recircMeter ? { recirc: new PlugReader(db, RECIRC_DEVICE, recircMeter, log) } : {}),
   ...(config.plugs.radiator ? { radiator: new PlugReader(db, RADIATOR_DEVICE, config.plugs.radiator, log) } : {}),
 };
-// The recirculation routine (the app's only plug write, RECIRC_CONTROL=on): idle until turned on in the dashboard.
+// The recirculation routine (RECIRC_CONTROL=on): idle until turned on in the dashboard.
 const pumpPlug = config.plugs.recirc;
 const switchPump =
   strip && pumpOnStrip ? (on: boolean, now: number) => strip.switchPump(on, now) : pumpPlug ? (on: boolean, now: number) => switchPlug(pumpPlug, on, now) : undefined;
@@ -98,6 +100,8 @@ const jobs = new Jobs({
   ...(charging ? { charging } : {}),
   ...(tariff ? { tariff } : {}),
   plugs: Object.values(plugs),
+  ...(plugs.recirc ? { recircAlert: new RecircAlert(db, notifier, log) } : {}),
+  ...(config.dhwOutletGuard && strip && plugs.dhw ? { outletGuard: new OutletGuard({ db, reader: plugs.dhw, strip, notifier, log }) } : {}),
   ...(config.clockSync.enabled
     ? {
         clockSync: new ClockSync({
@@ -172,6 +176,7 @@ server.listen(config.httpPort, () =>
     tariff: config.tariff ? (config.regulatedFromArera ? 'on, regulated charges from ARERA' : 'on') : 'off',
     offersScan: config.offers && config.tariff && solar ? 'friday 07:30' : 'off',
     plugs: Object.keys(plugs).join('+') || 'none',
+    dhwOutletGuard: config.dhwOutletGuard,
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),

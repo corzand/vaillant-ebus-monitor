@@ -34,6 +34,7 @@ export const OVERVIEW_EVENT_KINDS = [
   'low_regime',
   'modulation_test',
   'recirc_long',
+  'dhw_outlet',
 ] as const;
 
 export type Problem =

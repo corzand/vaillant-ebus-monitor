@@ -18,8 +18,8 @@ export type RecircAlertResult = { action: 'none' } | { action: 'alerted'; start:
 
 /**
  * Email when the recirculation pump stays on longer than RECIRC_ALERT_SEC (on 8–9 Dec 2026 it ran
- * 28 hours: the routine's switch-off never came), and again when it stops. Alert only: the app never
- * switches the plug. The current run is rebuilt from the stored readings, so a restart changes nothing;
+ * 28 hours: the routine's switch-off never came), and again when it stops. Alert only: switching
+ * the pump is the routine's business (src/control/recirc.ts). The current run is rebuilt from the stored readings, so a restart changes nothing;
  * while the plug does not answer, a run is neither alerted nor closed.
  */
 export class RecircAlert {

@@ -34,7 +34,7 @@ export interface StripConfig {
   localKey: string;
   timeoutMs: number;
   dhwOutlet?: Outlet;
-  /** The only outlet this app may ever switch. */
+  /** The only outlet this app may switch on and off. */
   recircOutlet?: Outlet;
   /** What the recirculation pump draws when on, W. */
   recircW: number;
@@ -44,6 +44,8 @@ export interface StripStatus {
   outlets: Record<Outlet, boolean>;
   powerW: number;
   voltageV: number;
+  /** Protections that tripped (too much current, voltage or power), as a bit map; 0 when all is well. */
+  fault: number;
 }
 
 /** A device read through something else than its own address (an outlet of the strip). */
@@ -87,6 +89,27 @@ export class PowerStrip {
     return this.serial(() => switchOutlet(this.config, outlet, on, now));
   }
 
+  /** The water heater's outlet, and the strip's faults. */
+  async waterHeaterState(): Promise<{ on: boolean; fault: number }> {
+    const outlet = this.waterHeaterOutlet();
+    const status = await this.status();
+    return { on: status.outlets[outlet], fault: status.fault };
+  }
+
+  /**
+   * Switches the water heater's outlet on and answers the state then reported. There is no way to switch
+   * it off from here, on purpose (src/control/outlet-guard.ts).
+   */
+  async turnOnWaterHeater(now: number = Math.floor(Date.now() / 1000)): Promise<boolean> {
+    const outlet = this.waterHeaterOutlet();
+    return this.serial(() => switchOutlet(this.config, outlet, true, now));
+  }
+
+  private waterHeaterOutlet(): Outlet {
+    if (this.config.dhwOutlet === undefined) throw new Error('Refused: no outlet set for the water heater');
+    return this.config.dhwOutlet;
+  }
+
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.queue.then(fn, fn);
     this.queue = next.catch(() => {});
@@ -124,11 +147,11 @@ function readStrip(config: StripConfig): Promise<StripStatus> {
   );
 }
 
-/** Scales as on the plugs: dp 19 power in 0.1 W, dp 20 voltage in 0.1 V; dps 1–3 the switches. */
+/** Scales as on the plugs: dp 19 power in 0.1 W, dp 20 voltage in 0.1 V; dps 1–3 the switches, dp 26 the faults. */
 export function parseStrip(dps: Record<string, unknown>): StripStatus | null {
-  const { '1': one, '2': two, '3': three, '19': power, '20': voltage } = dps;
+  const { '1': one, '2': two, '3': three, '19': power, '20': voltage, '26': fault } = dps;
   if (typeof one !== 'boolean' || typeof two !== 'boolean' || typeof three !== 'boolean' || typeof power !== 'number' || typeof voltage !== 'number') return null;
-  return { outlets: { 1: one, 2: two, 3: three }, powerW: power / 10, voltageV: voltage / 10 };
+  return { outlets: { 1: one, 2: two, 3: three }, powerW: power / 10, voltageV: voltage / 10, fault: typeof fault === 'number' ? fault : 0 };
 }
 
 function switchOutlet(config: StripConfig, outlet: Outlet, on: boolean, now: number): Promise<boolean> {

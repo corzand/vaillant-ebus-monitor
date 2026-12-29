@@ -35,6 +35,8 @@ export function describe(e: StoredEvent): string {
         : `Prova di ripartenza: ZONE 1 su Spento${length}${d['restore'] === 'found' ? ', poi cambiata dal display' : ', poi di nuovo su Giorno'}`;
     case 'recirc_long':
       return e.tsEnd === null ? 'Ricircolo acceso oltre i 20 minuti, ancora acceso' : `Ricircolo acceso a lungo${length}`;
+    case 'dhw_outlet':
+      return `Presa del bollitore trovata spenta e riaccesa dal Pi${length}`;
     case 'recirc_settings':
       return describeSettings(d);
     case 'recirc_auto':
