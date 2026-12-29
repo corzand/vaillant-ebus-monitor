@@ -117,6 +117,14 @@ describe('power strip settings', () => {
     for (const bad of ['0', '-3', '900', 'x']) assert.throws(() => loadConfig({ ...strip, TUYA_STRIP_RECIRC_W: bad }), /1 to 200 W/);
   });
 
+  it('guards the water heater\'s outlet only with DHW_OUTLET_GUARD=on, and only on the strip', () => {
+    assert.equal(loadConfig(strip).dhwOutletGuard, false);
+    assert.equal(loadConfig({ ...strip, DHW_OUTLET_GUARD: 'yes' }).dhwOutletGuard, false);
+    assert.equal(loadConfig({ ...strip, DHW_OUTLET_GUARD: 'on' }).dhwOutletGuard, true);
+    assert.throws(() => loadConfig({ DHW_OUTLET_GUARD: 'on' }), /needs TUYA_STRIP_HOST and TUYA_STRIP_DHW_OUTLET/);
+    assert.throws(() => loadConfig({ ...strip, TUYA_STRIP_DHW_OUTLET: '', DHW_OUTLET_GUARD: 'on' }), /needs TUYA_STRIP_HOST and TUYA_STRIP_DHW_OUTLET/);
+  });
+
   it('lets the routine switch the pump on the strip, without TUYA_RECIRC_*', () => {
     assert.equal(loadConfig({ ...strip, ...control }).recircControl, true);
     const { TUYA_STRIP_RECIRC_OUTLET: _outlet, ...noPump } = strip;

@@ -53,7 +53,7 @@ describe('Tuya 3.5 protocol', () => {
 
 describe('the devices on a strip', () => {
   const config = { dhwOutlet: 1, recircOutlet: 2, recircW: 7.5 } as const;
-  const status = (powerW: number, one: boolean, two: boolean) => ({ outlets: { 1: one, 2: two, 3: false }, powerW, voltageV: 229 });
+  const status = (powerW: number, one: boolean, two: boolean) => ({ outlets: { 1: one, 2: two, 3: false }, powerW, voltageV: 229, fault: 0 });
 
   it('gives the pump its own power while its outlet is on, and the rest to the water heater', () => {
     assert.deepEqual(outletReading(status(437.2, true, true), 'recirc', config), { powerW: 7.5, voltageV: 229, currentA: null, on: true });
@@ -68,7 +68,8 @@ describe('the devices on a strip', () => {
   });
 
   it('needs the three switches, the power and the voltage', () => {
-    assert.deepEqual(parseStrip({ '1': true, '2': true, '3': false, '19': 4372, '20': 2290 }), { outlets: { 1: true, 2: true, 3: false }, powerW: 437.2, voltageV: 229 });
+    assert.deepEqual(parseStrip({ '1': true, '2': true, '3': false, '19': 4372, '20': 2290 }), { outlets: { 1: true, 2: true, 3: false }, powerW: 437.2, voltageV: 229, fault: 0 });
+    assert.equal(parseStrip({ '1': true, '2': true, '3': false, '19': 4372, '20': 2290, '26': 4 })?.fault, 4);
     assert.equal(parseStrip({ '1': true, '2': true, '19': 4372, '20': 2290 }), null);
     assert.equal(parseStrip({ '1': true, '2': true, '3': false, '20': 2290 }), null);
   });
@@ -87,7 +88,7 @@ describe('PowerStrip against a fake strip', () => {
 
   it('answers the power measured now, not the one the strip remembers', async () => {
     fake.reported = { '18': 2158, '19': 4774, '20': 2295 };
-    assert.deepEqual(await new PowerStrip(config).status(), { outlets: { 1: true, 2: false, 3: false }, powerW: 437.2, voltageV: 229 });
+    assert.deepEqual(await new PowerStrip(config).status(), { outlets: { 1: true, 2: false, 3: false }, powerW: 437.2, voltageV: 229, fault: 0 });
     assert.deepEqual(fake.requests, [{ cmd: 0x10, json: {} }, { cmd: 0x12, json: { dpId: [18, 19, 20] } }]);
   });
 
@@ -121,6 +122,19 @@ describe('PowerStrip against a fake strip', () => {
     assert.equal(new PowerStrip(noPump).meter('recirc'), undefined);
     assert.throws(() => new PowerStrip({ ...config, recircOutlet: 1 }), /different outlets/);
     assert.deepEqual(switched(), []);
+  });
+
+  it('switches the outlet of the water heater on, and has no way to switch it off', async () => {
+    fake.switches['1'] = false;
+    const strip = new PowerStrip(config);
+    assert.deepEqual(await strip.waterHeaterState(), { on: false, fault: 0 });
+    assert.equal(await strip.turnOnWaterHeater(), true);
+    assert.deepEqual(await strip.waterHeaterState(), { on: true, fault: 0 });
+    // Whatever a caller passes, the command says "on" and names outlet 1 alone.
+    await (strip.turnOnWaterHeater as (now?: unknown) => Promise<boolean>).call(strip, false);
+    assert.deepEqual(switched(), [{ '1': true }, { '1': true }]);
+    const { dhwOutlet: _outlet, ...noHeater } = config;
+    await assert.rejects(new PowerStrip(noHeater).turnOnWaterHeater(), /no outlet set for the water heater/);
   });
 
   it('says why a reading failed: refused, closed, silent, wrong key', async () => {

@@ -67,6 +67,11 @@ export interface Config {
    */
   strip: StripConfig | undefined;
   /**
+   * DHW_OUTLET_GUARD=on: the water heater's outlet on the strip, found off, is switched on again
+   * (src/control/outlet-guard.ts). Never off.
+   */
+  dhwOutletGuard: boolean;
+  /**
    * Hot-water recirculation (src/recirc/), read only: the probe on the hot pipe through Zigbee2MQTT
    * (RECIRC_PROBE_TOPIC on MQTT_URL) and motion in the bathroom from a Hue bridge (HUE_BRIDGE, HUE_KEY,
    * HUE_MOTION_SENSOR). Unset without RECIRC_PROBE_TOPIC.
@@ -145,6 +150,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...optional('radiator', shellyConfig(env, 'SHELLY_RADIATOR')),
     },
     strip: stripConfig(env),
+    dhwOutletGuard: dhwOutletGuard(env),
     recirc: recircConfig(env),
     recircControl: recircControl(env),
     charging: chargingConfig(env),
@@ -308,6 +314,12 @@ function stripConfig(env: NodeJS.ProcessEnv): StripConfig | undefined {
     ...optional('recircOutlet', recircOutlet),
     recircW,
   };
+}
+
+function dhwOutletGuard(env: NodeJS.ProcessEnv): boolean {
+  if (env['DHW_OUTLET_GUARD'] !== 'on') return false;
+  if (!env['TUYA_STRIP_HOST'] || !env['TUYA_STRIP_DHW_OUTLET']) throw new Error('DHW_OUTLET_GUARD=on needs TUYA_STRIP_HOST and TUYA_STRIP_DHW_OUTLET');
+  return true;
 }
 
 function outlet(env: NodeJS.ProcessEnv, name: string): Outlet | undefined {
