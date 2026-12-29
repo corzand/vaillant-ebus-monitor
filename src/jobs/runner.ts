@@ -13,6 +13,7 @@ import type { ChargingTagger } from '../solaredge/charging.ts';
 import type { SolarSync } from '../solaredge/sync.ts';
 import { GLANCE_SEC, RECIRC_DEVICE, runPlugRetention, type PlugReader } from '../tuya/reader.ts';
 import { RECIRC_ON_W } from '../tuya/summary.ts';
+import type { RecircAlert } from '../tuya/recirc-alert.ts';
 import { runRecircRetention } from '../recirc/store.ts';
 import { buildDailyReport } from '../report/build.ts';
 import { anomalyLabel, formatDailyReport } from '../report/format.ts';
@@ -54,6 +55,8 @@ export interface JobDeps {
   charging?: ChargingTagger;
   /** The plugs with settings (water heater, recirculation pump, electric radiator). */
   plugs?: readonly PlugReader[];
+  /** Email when the recirculation pump stays on too long: present only with its plug or outlet. */
+  recircAlert?: RecircAlert;
   /** The tariff in use, whose regulated charges follow ARERA's monthly file with TARIFF_REGULATED=arera. */
   tariff?: TariffSource;
 }
@@ -218,6 +221,17 @@ export class Jobs {
     const now = this.now();
     if (!this.d.plugs?.length || now === null) return;
     await Promise.all(this.d.plugs.map((plug) => plug.tick(now)));
+    // On the readings just made; the clock again, because a reading may have taken most of the minute.
+    const after = this.now() ?? now;
+    for (const [name, check] of [
+      ['recirculation alert', () => this.d.recircAlert?.check(after)],
+    ] as const) {
+      try {
+        await check();
+      } catch (err) {
+        this.d.log('error', `${name} failed`, { error: (err as Error).message });
+      }
+    }
   }
 
   async recircGlance(): Promise<void> {

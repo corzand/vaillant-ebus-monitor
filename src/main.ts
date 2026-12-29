@@ -21,6 +21,7 @@ import { ChargingTagger } from './solaredge/charging.ts';
 import { SolarSync } from './solaredge/sync.ts';
 import { switchPlug } from './tuya/plug.ts';
 import { DHW_DEVICE, PlugReader, RADIATOR_DEVICE, RECIRC_DEVICE } from './tuya/reader.ts';
+import { RecircAlert } from './tuya/recirc-alert.ts';
 import { PowerStrip } from './tuya/strip.ts';
 import { RecircInputs } from './recirc/inputs.ts';
 import { RecircController } from './control/recirc.ts';
@@ -98,6 +99,7 @@ const jobs = new Jobs({
   ...(charging ? { charging } : {}),
   ...(tariff ? { tariff } : {}),
   plugs: Object.values(plugs),
+  ...(plugs.recirc ? { recircAlert: new RecircAlert(db, notifier, log) } : {}),
   ...(config.clockSync.enabled
     ? {
         clockSync: new ClockSync({
