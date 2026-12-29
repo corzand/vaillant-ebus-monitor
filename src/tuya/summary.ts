@@ -119,6 +119,35 @@ function firstAtOrAfter(rows: readonly PlugRow[], t: UnixSeconds): number {
   return lo;
 }
 
+/** Above this the electric radiator is heating: its thermostat alone draws about 2 W, heating 500 W (27 Dec 2026). */
+export const RADIATOR_ON_W = 50;
+
+export interface RadiatorSummary {
+  kwh: number;
+  /** Share of the span covered by readings, 0–1. */
+  coverage: number;
+  /** Time spent heating; between two pulls of the thermostat it draws almost nothing. */
+  heatingSec: number;
+  /** Highest power read; null without readings. */
+  maxW: number | null;
+}
+
+export function summarizeRadiator(rows: readonly PlugRow[], from: UnixSeconds, to: UnixSeconds): RadiatorSummary {
+  const inSpan = rows.filter((r) => r.ts >= from && r.ts < to);
+  const dt = spans(inSpan, to);
+  let wh = 0;
+  let covered = 0;
+  let heatingSec = 0;
+  let maxW: number | null = null;
+  inSpan.forEach((r, i) => {
+    wh += (r.powerW * dt[i]!) / 3600;
+    covered += dt[i]!;
+    if (r.powerW >= RADIATOR_ON_W) heatingSec += dt[i]!;
+    maxW = Math.max(maxW ?? 0, r.powerW);
+  });
+  return { kwh: wh / 1000, coverage: to > from ? Math.min(1, covered / (to - from)) : 0, heatingSec, maxW };
+}
+
 export interface DhwDay {
   /** The day's local midnight. */
   ts: UnixSeconds;
@@ -128,17 +157,27 @@ export interface DhwDay {
 }
 
 /**
- * The water heater day by day over [from, to): `dayStarts` are the local midnights, the first at or
- * before `from`. The first and last days count only their part inside the span.
+ * The readings day by day over [from, to), each day's given to `figures`: `dayStarts` are the local
+ * midnights, the first at or before `from`. The first and last days count only their part inside the span.
  */
-export function dhwDays(rows: readonly PlugRow[], dayStarts: readonly UnixSeconds[], from: UnixSeconds, to: UnixSeconds): DhwDay[] {
+function byDay<T>(rows: readonly PlugRow[], dayStarts: readonly UnixSeconds[], from: UnixSeconds, to: UnixSeconds, figures: (rows: readonly PlugRow[], from: UnixSeconds, to: UnixSeconds) => T): (T & { ts: UnixSeconds })[] {
   return dayStarts
     .map((start, i) => ({ ts: start, a: Math.max(from, start), b: Math.min(to, dayStarts[i + 1] ?? to) }))
     .filter((d) => d.a < d.b)
-    .map(({ ts, a, b }) => {
-      const s = summarizeDhw(rows.slice(firstAtOrAfter(rows, a), firstAtOrAfter(rows, b)), a, b);
-      return { ts, kwh: s.kwh, heaterKwh: s.heater.kwh, coverage: s.coverage };
-    });
+    .map(({ ts, a, b }) => ({ ts, ...figures(rows.slice(firstAtOrAfter(rows, a), firstAtOrAfter(rows, b)), a, b) }));
+}
+
+/** The water heater day by day. */
+export function dhwDays(rows: readonly PlugRow[], dayStarts: readonly UnixSeconds[], from: UnixSeconds, to: UnixSeconds): DhwDay[] {
+  return byDay(rows, dayStarts, from, to, (r, a, b) => {
+    const s = summarizeDhw(r, a, b);
+    return { kwh: s.kwh, heaterKwh: s.heater.kwh, coverage: s.coverage };
+  });
+}
+
+/** The electric radiator day by day. */
+export function radiatorDays(rows: readonly PlugRow[], dayStarts: readonly UnixSeconds[], from: UnixSeconds, to: UnixSeconds): (RadiatorSummary & { ts: UnixSeconds })[] {
+  return byDay(rows, dayStarts, from, to, summarizeRadiator);
 }
 
 /** Above this the recirculation pump is running: its plug reads exactly 0 W when switched off (11 Dec 2026). */

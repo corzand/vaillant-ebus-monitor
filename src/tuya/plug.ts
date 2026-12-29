@@ -13,8 +13,11 @@ export interface PlugConfig {
 
 export interface PlugReading {
   powerW: number;
-  voltageV: number;
-  currentA: number;
+  /** null when the device does not measure it. */
+  voltageV: number | null;
+  currentA: number | null;
+  /** The relay, when the device tells it with the power; not stored. */
+  on?: boolean;
 }
 
 /**

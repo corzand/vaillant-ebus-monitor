@@ -14,7 +14,7 @@ import { storeQuarters } from '../../src/solaredge/sync.ts';
 import { openDb, type Db } from '../../src/store/db.ts';
 import { insertEvent } from '../../src/store/queries.ts';
 import { Store } from '../../src/store/store.ts';
-import { DHW_DEVICE, storePlugReading, type PlugStatus } from '../../src/tuya/reader.ts';
+import { DHW_DEVICE, RADIATOR_DEVICE, storePlugReading, type PlugStatus } from '../../src/tuya/reader.ts';
 import { overviewAnswer, type OverviewDeps } from '../../src/web/overview.ts';
 import { createWebServer } from '../../src/web/server.ts';
 
@@ -35,7 +35,7 @@ describe('overview', () => {
     health: HEALTHY,
     process: { ts: NOW - 30, values: { electricPower: 1.2, outdoorTemp: 5 } },
     pending: [],
-    solar: { energy: { db, waterHeater: true, tariff: { current: () => tariff, regulatedUntil: () => null } }, authorized: true },
+    solar: { energy: { db, waterHeater: true, radiator: true, tariff: { current: () => tariff, regulatedUntil: () => null } }, authorized: true },
     cars: [],
     plugs: { dhw: { lastReadingTs: NOW - 60, lastReading: { powerW: 400, voltageV: 230, currentA: 1.7 }, failuresInARow: 0, lastError: null } },
     ...over,
@@ -121,6 +121,23 @@ describe('overview', () => {
     assert.equal(later.dhw!.powerW, null, 'an old reading is not "now"');
   });
 
+  it('shows the electric radiator, with nothing to compare on its first day, and its part of the spending', () => {
+    const status: PlugStatus = { lastReadingTs: NOW - 60, lastReading: { powerW: 500, voltageV: null, currentA: null, on: true }, failuresInARow: 0, lastError: null };
+    assert.equal(overviewAnswer(deps(), NOW).radiator, null, 'not configured');
+    const eurBefore = overviewAnswer(deps(), NOW).house!.today!.eur!;
+    for (let ts = TODAY + 8 * 3600; ts < TODAY + 10 * 3600; ts += 60) storePlugReading(db, RADIATOR_DEVICE, ts, { powerW: 500, voltageV: null, currentA: null });
+    const a = overviewAnswer(deps({ plugs: { ...deps().plugs, radiator: status } }), NOW);
+    assert.equal(a.radiator!.powerW, 500);
+    assert.equal(a.radiator!.on, true);
+    assert.ok(Math.abs(a.radiator!.todayKwh - 1) < 0.01, `today ${a.radiator!.todayKwh}`);
+    assert.equal(a.radiator!.yesterdayKwh, null, 'no readings yesterday: not zero');
+    assert.ok(Math.abs(a.house!.today!.eur! - eurBefore) < 1e-9, 'the total does not change, only its parts');
+    assert.ok(a.last24h!.bars.some((b) => b.kwh.radiator > 0.4));
+    const silent = overviewAnswer(deps({ plugs: { radiator: { ...status, lastReadingTs: NOW - 3600 } } }), NOW);
+    assert.deepEqual(silent.problems.filter((p) => p.kind === 'plug'), [{ kind: 'plug', device: 'radiator', lastReadingTs: NOW - 3600 }]);
+    assert.equal(silent.radiator!.powerW, null);
+  });
+
   it('lists the 3 latest events a person cares about, not cycles or deploys', () => {
     const kinds = overviewAnswer(deps(), NOW).events.map((e) => e.kind);
     assert.deepEqual(kinds, ['note', 'anomaly', 'anomaly']);
@@ -143,6 +160,7 @@ describe('overview', () => {
     assert.equal(a.house, null);
     assert.equal(a.last24h, null);
     assert.equal(a.dhw, null);
+    assert.equal(a.radiator, null);
     assert.equal(a.waterHeater, false);
   });
 

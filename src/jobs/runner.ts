@@ -52,7 +52,7 @@ export interface JobDeps {
   solar?: SolarSync;
   /** Car charging recognised in the house consumption: present only with SolarEdge and EV_CARS. */
   charging?: ChargingTagger;
-  /** The plugs with settings (water heater, recirculation pump). */
+  /** The plugs with settings (water heater, recirculation pump, electric radiator). */
   plugs?: readonly PlugReader[];
   /** The tariff in use, whose regulated charges follow ARERA's monthly file with TARIFF_REGULATED=arera. */
   tariff?: TariffSource;
@@ -213,7 +213,7 @@ export class Jobs {
     }
   }
 
-  /** One reading of each plug (only those with TUYA_DHW_* / TUYA_RECIRC_* settings). */
+  /** One reading of each plug (only those with TUYA_DHW_* / TUYA_RECIRC_* / SHELLY_RADIATOR_* settings). */
   async plugs(): Promise<void> {
     const now = this.now();
     if (!this.d.plugs?.length || now === null) return;

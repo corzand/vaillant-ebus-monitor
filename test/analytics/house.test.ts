@@ -17,6 +17,7 @@ const q = (ts: number, r: Partial<HouseQuarter> = {}): HouseQuarter => ({
   batterySoe: null,
   heatingKw: null,
   hotWaterKw: null,
+  radiatorKw: null,
   ev: null,
   costEur: null,
   ...r,
@@ -45,8 +46,20 @@ describe('house parts, quarter by quarter', () => {
     close(over.heating, 0.15);
     close(over.hotWater, 0.05);
     close(over.rest, 0);
-    assert.deepEqual(quarterCost(q(Q, { loadWh: null, costEur: 0.1 })), { heating: 0, hotWater: 0, cars: {}, rest: 0.1 });
+    assert.deepEqual(quarterCost(q(Q, { loadWh: null, costEur: 0.1 })), { heating: 0, hotWater: 0, radiator: 0, cars: {}, rest: 0.1 });
     assert.equal(quarterCost(q(Q, { loadWh: 500 })), null, 'no tariff');
+  });
+
+  it('takes the electric radiator out of the rest, with its share of the cost', () => {
+    const quarter = q(Q, { loadWh: 500, importWh: 250, radiatorKw: 0.5, heatingKw: 0.4, costEur: 0.1 });
+    const parts = quarterParts(quarter)!;
+    close(parts.radiator, 0.125);
+    close(parts.rest, 0.275);
+    close(quarterCost(quarter)!.radiator, 0.025);
+    close(quarterGrid(quarter)!.radiator, 0.0625);
+    const [bar] = houseBars([quarter], 'hour', []);
+    close(bar!.kwh.radiator, 0.125);
+    close(bar!.eur!.radiator, 0.025);
   });
 
   it('shares the grid energy like its cost', () => {

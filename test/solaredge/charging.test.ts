@@ -40,6 +40,15 @@ describe('car charging table', () => {
     assert.equal(new ChargingTagger(db, { cars }).update()!.sessions, 0);
   });
 
+  it('takes away the electric radiator, so that it is never taken for a car', () => {
+    addHouse(db, DAY, 24, [[10, 14, 2.4]]);
+    assert.equal(new ChargingTagger(db, { cars }).update()!.sessions, 1, 'a flat step at a car\'s power');
+    const shelly = db.prepare("INSERT INTO plug (device, ts, power_w) VALUES ('radiator', ?, 2400)");
+    for (let t = DAY + 10 * 3600; t < DAY + 14 * 3600; t += 60) shelly.run(t);
+    assert.ok(houseQuarters(db, DAY, DAY + 86400).every((x) => Math.abs(x.kw - 0.3) < 1e-9));
+    assert.equal(new ChargingTagger(db, { cars }).update()!.sessions, 0);
+  });
+
   it('falls back on the hourly heat-pump average once the minutes are gone', () => {
     addHouse(db, DAY, 24, [[1, 4, 2.6]]);
     const hourly = db.prepare("INSERT INTO hourly (metric, hour, avg, min, max, count) VALUES ('electricPower', ?, 2.6, 2.6, 2.6, 60)");

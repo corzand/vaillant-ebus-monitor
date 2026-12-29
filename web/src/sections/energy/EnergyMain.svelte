@@ -49,7 +49,7 @@
     };
   });
 
-  const parts = $derived(data ? partsOf(data.cars, data.waterHeater) : []);
+  const parts = $derived(data ? partsOf(data.cars, data.waterHeater, data.radiator) : []);
   const showEur = $derived(unit === 'eur' && Boolean(data?.cost));
   /** Quarters and hours in average kW, days and months in kWh (energy-view.ts). */
   const power = $derived(Boolean(data && asPower(data.bucket)) && !showEur);
@@ -220,7 +220,7 @@
     </p>
     {#if data.cars.length > 0}
       <p class="hint">
-        Le ricariche sono riconosciute dal profilo dei consumi, tolte le pompe di calore misurate. L'auto si deduce soprattutto dall'energia della ricarica: una
+        Le ricariche sono riconosciute dal profilo dei consumi, tolti le pompe di calore e gli altri consumi misurati. L'auto si deduce soprattutto dall'energia della ricarica: una
         batteria più piccola si riempie più spesso; è incerta vicino al suo limite.
         {#each data.cars as car (car)}
           {@const c = t.cars[car]}

@@ -1,13 +1,22 @@
 import type { UnixSeconds } from '../analytics/types.ts';
 import type { Logger } from '../log.ts';
+import { readShelly, type ShellyConfig } from '../shelly/meter.ts';
 import type { Db } from '../store/db.ts';
 import { readPlug, type PlugConfig, type PlugReading } from './plug.ts';
+import type { Meter } from './strip.ts';
 import type { PlugRow } from './summary.ts';
 
-/** Names of the plugs in the `plug` table: the water heater and its recirculation pump. */
+/** Names of the devices in the `plug` table: the water heater, its recirculation pump, the electric radiator. */
 export const DHW_DEVICE = 'dhw';
 export const RECIRC_DEVICE = 'recirc';
-export type PlugDevice = typeof DHW_DEVICE | typeof RECIRC_DEVICE;
+export const RADIATOR_DEVICE = 'radiator';
+export type PlugDevice = typeof DHW_DEVICE | typeof RECIRC_DEVICE | typeof RADIATOR_DEVICE;
+
+/** A Tuya plug, a Shelly with a meter or an outlet of a power strip: the same reader stores them all. */
+export type MeterConfig = PlugConfig | ShellyConfig | Meter;
+
+const readMeter = (config: MeterConfig, now: number): Promise<PlugReading> =>
+  'read' in config ? config.read() : 'localKey' in config ? readPlug(config, now) : readShelly(config);
 
 export interface PlugStatus {
   lastReadingTs: UnixSeconds | null;
@@ -28,7 +37,7 @@ export const GLANCE_SEC = 5;
 
 /**
  * Reads one plug once a minute and stores one row. Read only: the request names only
- * the plug's read-only data points (src/tuya/protocol.ts). A plug at the edge of WiFi coverage
+ * the plug's read-only data points (src/tuya/protocol.ts), or a Shelly's status (src/shelly/meter.ts). A plug at the edge of WiFi coverage
  * often misses a connection, so a failed reading is tried again within the minute; if all attempts
  * fail the minute is a gap (the plug keeps no history that could fill it later). `glance` looks at the
  * plug between those readings.
@@ -36,9 +45,9 @@ export const GLANCE_SEC = 5;
 export class PlugReader {
   readonly device: PlugDevice;
   private readonly db: Db;
-  private readonly config: PlugConfig;
+  private readonly config: MeterConfig;
   private readonly log: Logger;
-  private readonly read: (config: PlugConfig, now: number) => Promise<PlugReading>;
+  private readonly read: (config: MeterConfig, now: number) => Promise<PlugReading>;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly clock: () => number;
   private state: PlugStatus = { lastReadingTs: null, lastReading: null, failuresInARow: 0, lastError: null };
@@ -51,9 +60,9 @@ export class PlugReader {
   constructor(
     db: Db,
     device: PlugDevice,
-    config: PlugConfig,
+    config: MeterConfig,
     log: Logger,
-    read = readPlug,
+    read = readMeter,
     sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
     clock = () => Date.now(),
   ) {

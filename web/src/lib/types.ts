@@ -81,6 +81,7 @@ export interface DailyReport {
 export interface HouseParts {
   heating: number;
   hotWater: number;
+  radiator: number;
   cars: Record<string, number>;
   rest: number;
 }
@@ -103,6 +104,8 @@ export interface EnergyAnswer {
   until: number | null;
   /** The water heater's plug is read. */
   waterHeater: boolean;
+  /** The electric radiator's Shelly is read. */
+  radiator: boolean;
   bars: {
     ts: number;
     quarters: number;
@@ -164,6 +167,8 @@ export interface OverviewAnswer {
   process: Now['process'];
   heatPump: { today: Today; yesterday: { electricKwh: number | null; compressorKwh: number | null; coverage: number } };
   dhw: { powerW: number | null; lastReadingTs: number | null; todayKwh: number; yesterdayKwh: number } | null;
+  /** The electric radiator; `on` is the Shelly's relay; yesterdayKwh is null on a day without readings. */
+  radiator: { powerW: number | null; on: boolean | null; lastReadingTs: number | null; todayKwh: number; yesterdayKwh: number | null } | null;
   cars: string[];
   waterHeater: boolean;
   /** SolarEdge (about 2 hours late): today up to `until`, yesterday up to the same time; null = not configured. */

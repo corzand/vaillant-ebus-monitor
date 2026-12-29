@@ -10,6 +10,7 @@ export type Span = { from: number; to: number };
 export interface Parts {
   heating: number;
   hotWater: number;
+  radiator: number;
   cars: Record<string, number>;
   rest: number;
 }
@@ -26,11 +27,12 @@ export interface Part {
 
 const CAR_COLORS = ['--ev1', '--ev2', '--ev3'];
 
-/** The parts, from the bottom of a stacked bar to its top: heat pumps, cars, rest. */
-export function partsOf(cars: readonly string[], waterHeater: boolean): Part[] {
+/** The parts, from the bottom of a stacked bar to its top: heat pumps, electric radiator, cars, rest. */
+export function partsOf(cars: readonly string[], waterHeater: boolean, radiator: boolean): Part[] {
   return [
     { id: 'heating', label: 'Riscaldamento (aroTHERM)', color: '--hp', href: '#/riscaldamento', value: (p: Parts) => p.heating },
     ...(waterHeater ? [{ id: 'hotWater', label: 'Acqua calda (aroSTOR)', color: '--dhw', href: '#/acqua-calda', value: (p: Parts) => p.hotWater }] : []),
+    ...(radiator ? [{ id: 'radiator', label: 'Termosifone elettrico', color: '--radiator', href: '#/riscaldamento', value: (p: Parts) => p.radiator }] : []),
     ...cars.map((car, i) => ({
       id: `car:${car}`,
       label: `Ricariche ${car}`,

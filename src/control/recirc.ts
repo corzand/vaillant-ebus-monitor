@@ -6,14 +6,14 @@ import { loadSettings, rulesOf, saveSettings, type RecircSettings } from '../rec
 import { pipeTemps } from '../recirc/store.ts';
 import type { Db } from '../store/db.ts';
 import { insertEvent } from '../store/queries.ts';
-import { switchPlug, type PlugConfig } from '../tuya/plug.ts';
 import type { PlugReader } from '../tuya/reader.ts';
 import { RECIRC_ON_W } from '../tuya/summary.ts';
 
 /**
  * The hot-water recirculation routine: switches the recirculation pump's plug, and only that plug,
  * as src/recirc/logic.ts decides from bathroom motion and the pipe probe. The fourth write of the
- * app, approved by the user on 18 December 2026: data point 1 (the switch) of the plug TUYA_RECIRC_*.
+ * app, approved by the user on 18 December 2026: the switch of the plug TUYA_RECIRC_*, or of the pump's
+ * outlet on the power strip TUYA_STRIP_*.
  * It does nothing while the routine is off in the dashboard (the default); RECIRC_CONTROL=on in the
  * environment makes it available at all.
  */
@@ -30,15 +30,17 @@ const MOTION_SILENT_SEC = 30 * 60;
 
 export interface RecircControllerDeps {
   db: Db;
-  /** The recirculation pump's plug: the only one this controller ever switches. */
-  plug: PlugConfig;
+  /**
+   * Switches the recirculation pump, the only thing this controller ever switches, and answers the state
+   * reported (null: only acknowledged). Its plug or its outlet is fixed where this is built (src/main.ts).
+   */
+  switchPump: (on: boolean, now: UnixSeconds) => Promise<boolean | null>;
   /** Its reader: the power says whether the pump runs; commands wait for its readings. */
   reader: PlugReader;
   /** Whether the bridge's motion stream is open. */
   motionStreaming: () => boolean;
   notifier: Notifier;
   log: Logger;
-  switchFn?: typeof switchPlug;
   sleep?: (ms: number) => Promise<void>;
   now?: () => UnixSeconds;
 }
@@ -51,7 +53,6 @@ interface Running {
 
 export class RecircController {
   private readonly d: RecircControllerDeps;
-  private readonly switchFn: typeof switchPlug;
   private readonly sleep: (ms: number) => Promise<void>;
   readonly logic: RecircLogic;
   private settings: RecircSettings;
@@ -70,7 +71,6 @@ export class RecircController {
 
   constructor(deps: RecircControllerDeps) {
     this.d = deps;
-    this.switchFn = deps.switchFn ?? switchPlug;
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.settings = loadSettings(deps.db);
     this.logic = new RecircLogic(rulesOf(this.settings));
@@ -215,7 +215,7 @@ export class RecircController {
   private async command(on: boolean, now: UnixSeconds): Promise<boolean> {
     for (let i = 0; i < SWITCH_TRIES; i++) {
       try {
-        const state = await this.d.reader.exclusive(() => this.switchFn(this.d.plug, on, now));
+        const state = await this.d.reader.exclusive(() => this.d.switchPump(on, now));
         if (state === null || state === on) return true;
       } catch (err) {
         if (i === SWITCH_TRIES - 1) this.d.log('warn', 'recirculation plug command failed', { on, error: (err as Error).message });

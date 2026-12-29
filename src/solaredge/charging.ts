@@ -1,8 +1,8 @@
 /**
  * The `ev_charging` table: the electric-car charging recognised in the house consumption
  * (src/analytics/ev-charging.ts), one row per quarter with the car and its energy. The house is
- * taken from the photovoltaic quarters, minus the heating heat pump read on the bus and the water
- * heater read from its plug, where those readings exist.
+ * taken from the photovoltaic quarters, minus the heating heat pump read on the bus, the water
+ * heater and the electric radiator read from their plugs, where those readings exist.
  *
  * After each SolarEdge update the last days are recognised again (quarters come in final some time
  * later, and a charge in progress grows); the whole history is recognised again when the rules or
@@ -11,7 +11,7 @@
 import { detectCharging, QUARTER, type Certainty, type ChargingConfig, type HouseQuarter } from '../analytics/ev-charging.ts';
 import type { UnixSeconds } from '../analytics/types.ts';
 import { transaction, type Db } from '../store/db.ts';
-import { DHW_DEVICE } from '../tuya/reader.ts';
+import { DHW_DEVICE, RADIATOR_DEVICE, type PlugDevice } from '../tuya/reader.ts';
 import { correctGridWh, type GridCorrection } from './grid.ts';
 
 /** Bump when the recognition changes: the history is then recognised again at the next update. */
@@ -58,7 +58,7 @@ function hasColumn(db: Db, table: string, column: string): boolean {
 /**
  * The house without the measured loads, kW per quarter, over the quarters with a complete balance.
  * The heat pump's minute readings are averaged on the quarter (its hourly average once the minutes
- * have been deleted); the water heater's plug likewise.
+ * have been deleted); the plugs of the water heater and of the electric radiator likewise.
  */
 export function houseQuarters(db: Db, from: UnixSeconds, to: UnixSeconds, correction?: GridCorrection): HouseQuarter[] {
   const solar = (
@@ -78,14 +78,13 @@ export function houseQuarters(db: Db, from: UnixSeconds, to: UnixSeconds, correc
     ? quarterAverages(db, `SELECT (ts / ${QUARTER}) * ${QUARTER} AS q, AVG("electricPower") AS v FROM process WHERE ts >= ? AND ts < ? AND "electricPower" IS NOT NULL GROUP BY q`, [from, to])
     : new Map<UnixSeconds, number>();
   const heatPumpHourly = quarterAverages(db, `SELECT hour AS q, avg AS v FROM hourly WHERE metric = 'electricPower' AND hour >= ? AND hour < ?`, [from - 3600, to]);
-  const waterHeater = quarterAverages(
-    db,
-    `SELECT (ts / ${QUARTER}) * ${QUARTER} AS q, AVG(power_w) / 1000.0 AS v FROM plug WHERE device = ? AND ts >= ? AND ts < ? GROUP BY q`,
-    [DHW_DEVICE, from, to],
-  );
+  const plug = (device: PlugDevice) =>
+    quarterAverages(db, `SELECT (ts / ${QUARTER}) * ${QUARTER} AS q, AVG(power_w) / 1000.0 AS v FROM plug WHERE device = ? AND ts >= ? AND ts < ? GROUP BY q`, [device, from, to]);
+  const waterHeater = plug(DHW_DEVICE);
+  const radiator = plug(RADIATOR_DEVICE);
   return solar.map(({ ts, wh }) => {
     const hp = heatPump.get(ts) ?? heatPumpHourly.get(Math.floor(ts / 3600) * 3600) ?? 0;
-    return { ts, kw: (wh * 4) / 1000 - hp - (waterHeater.get(ts) ?? 0) };
+    return { ts, kw: (wh * 4) / 1000 - hp - (waterHeater.get(ts) ?? 0) - (radiator.get(ts) ?? 0) };
   });
 }
 

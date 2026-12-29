@@ -2,8 +2,8 @@ import { HOME_TIME_ZONE, homeOffsetSec, localDate, localToUtc } from './time.ts'
 import type { UnixSeconds } from './types.ts';
 
 /**
- * The house consumption split into its parts (heating heat pump, hot-water heat pump, each car's
- * charging, rest) and their cost, quarter by quarter, summed into bars of a quarter, an hour, a day
+ * The house consumption split into its parts (heating heat pump, hot-water heat pump, electric
+ * radiator, each car's charging, rest) and their cost, quarter by quarter, summed into bars of a quarter, an hour, a day
  * or a month. Pure: the server assembles the quarters (src/web/energy.ts).
  */
 
@@ -23,6 +23,7 @@ export interface HouseQuarter {
   /** Average power of the measured parts in the quarter (kW); null when not measured. */
   heatingKw: number | null;
   hotWaterKw: number | null;
+  radiatorKw: number | null;
   ev: { car: string; wh: number; certainty: string; session: number } | null;
   /** What the quarter's grid import cost (VAT included); null without a tariff or data. */
   costEur: number | null;
@@ -32,15 +33,17 @@ export interface HouseQuarter {
 export interface Parts {
   heating: number;
   hotWater: number;
+  radiator: number;
   cars: Record<string, number>;
   rest: number;
 }
 
-const emptyParts = (cars: readonly string[]): Parts => ({ heating: 0, hotWater: 0, cars: Object.fromEntries(cars.map((c) => [c, 0])), rest: 0 });
+const emptyParts = (cars: readonly string[]): Parts => ({ heating: 0, hotWater: 0, radiator: 0, cars: Object.fromEntries(cars.map((c) => [c, 0])), rest: 0 });
 
 function addParts(to: Parts, from: Parts): void {
   to.heating += from.heating;
   to.hotWater += from.hotWater;
+  to.radiator += from.radiator;
   for (const [car, v] of Object.entries(from.cars)) to.cars[car] = (to.cars[car] ?? 0) + v;
   to.rest += from.rest;
 }
@@ -54,12 +57,14 @@ export function quarterParts(q: HouseQuarter): Parts | null {
   if (q.loadWh === null) return null;
   const heating = (q.heatingKw ?? 0) / 4;
   const hotWater = (q.hotWaterKw ?? 0) / 4;
+  const radiator = (q.radiatorKw ?? 0) / 4;
   const car = q.ev ? q.ev.wh / 1000 : 0;
   return {
     heating,
     hotWater,
+    radiator,
     cars: q.ev ? { [q.ev.car]: car } : {},
-    rest: Math.max(0, q.loadWh / 1000 - heating - hotWater - car),
+    rest: Math.max(0, q.loadWh / 1000 - heating - hotWater - radiator - car),
   };
 }
 
@@ -71,18 +76,20 @@ export function quarterParts(q: HouseQuarter): Parts | null {
  */
 function splitByUse(q: HouseQuarter, amount: number): Parts {
   const houseKwh = q.loadWh === null ? 0 : q.loadWh / 1000;
-  if (!(houseKwh > 0)) return { heating: 0, hotWater: 0, cars: {}, rest: amount };
+  if (!(houseKwh > 0)) return { heating: 0, hotWater: 0, radiator: 0, cars: {}, rest: amount };
   const heating = Math.max(0, (q.heatingKw ?? 0) / 4);
   const hotWater = Math.max(0, (q.hotWaterKw ?? 0) / 4);
+  const radiator = Math.max(0, (q.radiatorKw ?? 0) / 4);
   const car = q.ev ? Math.max(0, q.ev.wh / 1000) : 0;
-  const parts = heating + hotWater + car;
+  const parts = heating + hotWater + radiator + car;
   const scale = parts > houseKwh ? houseKwh / parts : 1;
   const share = (kwh: number) => (amount * kwh * scale) / houseKwh;
   return {
     heating: share(heating),
     hotWater: share(hotWater),
+    radiator: share(radiator),
     cars: q.ev ? { [q.ev.car]: share(car) } : {},
-    rest: amount - share(heating) - share(hotWater) - share(car),
+    rest: amount - share(heating) - share(hotWater) - share(radiator) - share(car),
   };
 }
 

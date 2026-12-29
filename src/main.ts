@@ -19,7 +19,9 @@ import { createNotifier } from './notify/notifier.ts';
 import { TokenFile } from './solaredge/client.ts';
 import { ChargingTagger } from './solaredge/charging.ts';
 import { SolarSync } from './solaredge/sync.ts';
-import { DHW_DEVICE, PlugReader, RECIRC_DEVICE } from './tuya/reader.ts';
+import { switchPlug } from './tuya/plug.ts';
+import { DHW_DEVICE, PlugReader, RADIATOR_DEVICE, RECIRC_DEVICE } from './tuya/reader.ts';
+import { PowerStrip } from './tuya/strip.ts';
 import { RecircInputs } from './recirc/inputs.ts';
 import { RecircController } from './control/recirc.ts';
 import { openDb } from './store/db.ts';
@@ -53,16 +55,24 @@ const solar = config.solarEdge
 const charging = solar && config.charging ? new ChargingTagger(db, config.charging, config.solarEdge?.gridCorrection) : undefined;
 const tariff = config.tariff ? new TariffSource(db, config.tariff, { resident: config.resident, arera: Boolean(config.regulatedFromArera) }) : undefined;
 const recircInputs = config.recirc ? new RecircInputs(db, config.recirc, log) : undefined;
+const strip = config.strip ? new PowerStrip(config.strip) : undefined;
+const pumpOnStrip = strip?.meter('recirc');
+const dhwMeter = strip?.meter('dhw') ?? config.plugs.dhw;
+const recircMeter = pumpOnStrip ?? config.plugs.recirc;
 const plugs = {
-  ...(config.plugs.dhw ? { dhw: new PlugReader(db, DHW_DEVICE, config.plugs.dhw, log) } : {}),
-  ...(config.plugs.recirc ? { recirc: new PlugReader(db, RECIRC_DEVICE, config.plugs.recirc, log) } : {}),
+  ...(dhwMeter ? { dhw: new PlugReader(db, DHW_DEVICE, dhwMeter, log) } : {}),
+  ...(recircMeter ? { recirc: new PlugReader(db, RECIRC_DEVICE, recircMeter, log) } : {}),
+  ...(config.plugs.radiator ? { radiator: new PlugReader(db, RADIATOR_DEVICE, config.plugs.radiator, log) } : {}),
 };
 // The recirculation routine (the app's only plug write, RECIRC_CONTROL=on): idle until turned on in the dashboard.
+const pumpPlug = config.plugs.recirc;
+const switchPump =
+  strip && pumpOnStrip ? (on: boolean, now: number) => strip.switchPump(on, now) : pumpPlug ? (on: boolean, now: number) => switchPlug(pumpPlug, on, now) : undefined;
 const recircControl =
-  config.recircControl && recircInputs && plugs.recirc && config.plugs.recirc
+  config.recircControl && recircInputs && plugs.recirc && switchPump
     ? new RecircController({
         db,
-        plug: config.plugs.recirc,
+        switchPump,
         reader: plugs.recirc,
         motionStreaming: () => recircInputs.status().motion?.streaming ?? false,
         notifier,

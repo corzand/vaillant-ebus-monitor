@@ -93,3 +93,46 @@ describe('recirculation control settings', () => {
     assert.throws(() => loadConfig({ ...recirc, ...dhw, TUYA_RECIRC_HOST: '10.0.0.3', RECIRC_CONTROL: 'on' }), /different plug/);
   });
 });
+
+describe('power strip settings', () => {
+  const strip = { TUYA_STRIP_HOST: '10.0.0.5', TUYA_STRIP_KEY: '0123456789abcdef', TUYA_STRIP_DHW_OUTLET: '1', TUYA_STRIP_RECIRC_OUTLET: '2' };
+  const control = { RECIRC_CONTROL: 'on', RECIRC_PROBE_TOPIC: 'zigbee2mqtt/pipe' };
+
+  it('reads the outlets of the water heater and of the pump', () => {
+    assert.equal(loadConfig({}).strip, undefined);
+    assert.deepEqual(loadConfig(strip).strip, { host: '10.0.0.5', port: 6668, localKey: '0123456789abcdef', timeoutMs: 3000, dhwOutlet: 1, recircOutlet: 2, recircW: 7.5 });
+    assert.equal(loadConfig({ ...strip, TUYA_STRIP_RECIRC_W: '9' }).strip?.recircW, 9);
+  });
+
+  it('refuses the water heater and the pump on the same outlet, control or not', () => {
+    assert.throws(() => loadConfig({ ...strip, TUYA_STRIP_RECIRC_OUTLET: '1' }), /must differ/);
+    assert.throws(() => loadConfig({ ...strip, ...control, TUYA_STRIP_RECIRC_OUTLET: '1' }), /must differ/);
+  });
+
+  it('refuses incomplete or impossible settings', () => {
+    assert.throws(() => loadConfig({ TUYA_STRIP_HOST: '10.0.0.5' }), /go together/);
+    assert.throws(() => loadConfig({ ...strip, TUYA_STRIP_KEY: 'short' }), /16 characters/);
+    assert.throws(() => loadConfig({ ...strip, TUYA_STRIP_DHW_OUTLET: '', TUYA_STRIP_RECIRC_OUTLET: '' }), /needs TUYA_STRIP_DHW_OUTLET or/);
+    for (const bad of ['0', '4', 'two', '1.0']) assert.throws(() => loadConfig({ ...strip, TUYA_STRIP_RECIRC_OUTLET: bad }), /expected 1, 2 or 3/);
+    for (const bad of ['0', '-3', '900', 'x']) assert.throws(() => loadConfig({ ...strip, TUYA_STRIP_RECIRC_W: bad }), /1 to 200 W/);
+  });
+
+  it('lets the routine switch the pump on the strip, without TUYA_RECIRC_*', () => {
+    assert.equal(loadConfig({ ...strip, ...control }).recircControl, true);
+    const { TUYA_STRIP_RECIRC_OUTLET: _outlet, ...noPump } = strip;
+    assert.throws(() => loadConfig({ ...noPump, ...control }), /TUYA_STRIP_RECIRC_OUTLET/);
+  });
+});
+
+describe('electric radiator settings', () => {
+  it('is read only with an address, on port 80 unless said otherwise', () => {
+    assert.equal(loadConfig({}).plugs.radiator, undefined);
+    assert.deepEqual(loadConfig({ SHELLY_RADIATOR_HOST: '10.0.0.4' }).plugs.radiator, { host: '10.0.0.4', port: 80, timeoutMs: 3000 });
+  });
+
+  it('refuses an address with a path or a query: a GET can switch a Shelly', () => {
+    for (const host of ['10.0.0.4/relay/0?turn=on', 'http://10.0.0.4', '10.0.0.4:81', 'user@10.0.0.4']) {
+      assert.throws(() => loadConfig({ SHELLY_RADIATOR_HOST: host }), /a name or an IP address/, host);
+    }
+  });
+});
