@@ -90,6 +90,11 @@ export interface Config {
    */
   recircControl: boolean;
   /**
+   * RADIATOR_CONTROL=on: the radiator routine may switch the Shelly (src/control/radiator.ts), when it is
+   * also turned on in the dashboard. Needs SHELLY_RADIATOR_HOST and the Hue bridge.
+   */
+  radiatorControl: boolean;
+  /**
    * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
    * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
    * Unset = not recognised.
@@ -160,6 +165,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     recirc: recircConfig(env),
     hue: hueConfig(env),
     recircControl: recircControl(env),
+    radiatorControl: radiatorControl(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
     resident: residentConfig(env),
@@ -354,6 +360,12 @@ function recircControl(env: NodeJS.ProcessEnv): boolean {
   if (env['TUYA_RECIRC_ID'] === env['TUYA_DHW_ID'] || env['TUYA_RECIRC_HOST'] === env['TUYA_DHW_HOST']) {
     throw new Error('RECIRC_CONTROL=on: TUYA_RECIRC_* must be a different plug from TUYA_DHW_*');
   }
+  return true;
+}
+
+function radiatorControl(env: NodeJS.ProcessEnv): boolean {
+  if (env['RADIATOR_CONTROL'] !== 'on') return false;
+  if (!env['SHELLY_RADIATOR_HOST'] || !env['HUE_BRIDGE']) throw new Error('RADIATOR_CONTROL=on needs SHELLY_RADIATOR_HOST and HUE_BRIDGE');
   return true;
 }
 

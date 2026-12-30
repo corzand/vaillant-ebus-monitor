@@ -2,6 +2,7 @@ import { label, paramValue } from '../lib/catalog';
 import { duration, fmt } from '../lib/dom';
 import type { StoredEvent } from '../lib/types';
 import { ANOMALY_LABELS } from '../overview-view';
+import { describeRadiatorSettings } from '../radiator-routine-view';
 import { describeSettings, stopLabel } from '../recirc-view';
 
 /** One line for each kind of stored event (Eventi, Panoramica, Riscaldamento). */
@@ -41,6 +42,8 @@ export function describe(e: StoredEvent): string {
       return describeSettings(d);
     case 'recirc_auto':
       return `Ricircolo dalla routine${length}, spento perché ${stopLabel(String(d['stop'] ?? ''))}`;
+    case 'radiator_settings':
+      return describeRadiatorSettings(d);
     case 'recirc_skip':
       return `Ricircolo non acceso: tubo già a ${fmt(d['temp'] as number, 1)} °C`;
     case 'low_regime':

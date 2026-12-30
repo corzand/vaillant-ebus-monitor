@@ -143,4 +143,13 @@ describe('electric radiator settings', () => {
       assert.throws(() => loadConfig({ SHELLY_RADIATOR_HOST: host }), /a name or an IP address/, host);
     }
   });
+
+  it('switches the Shelly only with RADIATOR_CONTROL=on, which needs the Shelly and the bathroom\'s sensor', () => {
+    const radiator = { SHELLY_RADIATOR_HOST: '10.0.0.4', HUE_BRIDGE: '10.0.0.6', HUE_KEY: 'key' };
+    assert.equal(loadConfig(radiator).radiatorControl, false);
+    assert.equal(loadConfig({ ...radiator, RADIATOR_CONTROL: 'yes' }).radiatorControl, false);
+    assert.equal(loadConfig({ ...radiator, RADIATOR_CONTROL: 'on' }).radiatorControl, true);
+    assert.throws(() => loadConfig({ ...radiator, SHELLY_RADIATOR_HOST: '', RADIATOR_CONTROL: 'on' }), /RADIATOR_CONTROL=on needs/);
+    assert.throws(() => loadConfig({ SHELLY_RADIATOR_HOST: '10.0.0.4', RADIATOR_CONTROL: 'on' }), /RADIATOR_CONTROL=on needs/);
+  });
 });

@@ -12,6 +12,7 @@ describe('Eventi: filters', () => {
     assert.ok(inFilter('note', 'notes'));
     assert.ok(inFilter('setting_change', 'settings'));
     assert.ok(inFilter('modulation_test', 'settings'));
+    assert.ok(inFilter('radiator_settings', 'settings'));
     assert.ok(inFilter('anomaly', 'anomalies'));
     assert.ok(inFilter('recirc_long', 'anomalies'));
     assert.ok(inFilter('dhw_outlet', 'anomalies'));

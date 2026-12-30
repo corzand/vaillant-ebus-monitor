@@ -26,7 +26,9 @@ import type { Store } from '../store/store.ts';
 import { accessToken } from './access-jwt.ts';
 import { bathTemps, type HueTemperature } from '../hue/temperature.ts';
 import type { RecircInputs } from '../recirc/inputs.ts';
+import type { RadiatorController } from '../control/radiator.ts';
 import type { RecircController } from '../control/recirc.ts';
+import * as radiatorSettings from '../radiator/settings.ts';
 import { DEFAULT_SETTINGS, LIMITS, rulesOf, validateSettings } from '../recirc/settings.ts';
 import { simulate } from '../recirc/simulate.ts';
 import { motions, pipeTemps } from '../recirc/store.ts';
@@ -64,6 +66,8 @@ export interface WebDeps {
   recirc?: RecircInputs;
   /** The recirculation routine (RECIRC_CONTROL=on); unset = not available. */
   recircControl?: RecircController;
+  /** The electric radiator's routine (RADIATOR_CONTROL=on); unset = not available. */
+  radiatorControl?: RadiatorController;
 }
 
 /** Above this span, series come from the hourly aggregates (keeps charts fast on the phone and the Pi). */
@@ -232,6 +236,28 @@ export function createWebServer(deps: WebDeps): Server {
         // The bathroom's temperature, up to two days, like the pipe probe.
         room: deps.bathTemp ? { status: deps.bathTemp.status(), readings: to - from > RAW_SERIES_MAX_SEC ? null : bathTemps(deps.db, from, to) } : null,
       };
+    },
+    // The radiator's routine: its settings and state, for the dashboard.
+    'GET /api/radiator/routine': () => {
+      const control = deps.radiatorControl;
+      const { DEFAULT_SETTINGS: defaults, LIMITS: limits, MAX_WINDOWS: maxWindows } = radiatorSettings;
+      return { available: Boolean(control), settings: control?.getSettings() ?? defaults, defaults, limits, maxWindows, status: control?.status(nowSec()) ?? null };
+    },
+    'POST /api/radiator/routine/settings': async (req) => {
+      const control = requireRadiatorControl(deps);
+      const checked = radiatorSettings.validateSettings({ ...control.getSettings(), ...((await readCommand(req)) as object) });
+      if ('errors' in checked) throw new HttpError(400, checked.errors.join('; '));
+      await control.update(checked.settings, nowSec());
+      return { settings: control.getSettings(), status: control.status(nowSec()) };
+    },
+    // "Heat now" for some minutes, whatever the hours; 0 ends it.
+    'POST /api/radiator/routine/boost': async (req) => {
+      const control = requireRadiatorControl(deps);
+      const { minutes } = ((await readCommand(req)) ?? {}) as { minutes?: unknown };
+      if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 0 || minutes > MAX_BOOST_MIN) throw new HttpError(400, `Durata: da 0 a ${MAX_BOOST_MIN} minuti`);
+      if (!control.getSettings().enabled) throw new HttpError(409, 'La routine è spenta: attivala prima');
+      await control.boost(minutes, nowSec());
+      return { status: control.status(nowSec()) };
     },
     // The recirculation routine: its settings and state, for the dashboard.
     'GET /api/recirc': () => {
@@ -491,8 +517,15 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+const MAX_BOOST_MIN = 120;
+
+function requireRadiatorControl(deps: WebDeps): RadiatorController {
+  if (!deps.radiatorControl) throw new HttpError(404, 'Routine del termosifone non disponibile (RADIATOR_CONTROL)');
+  return deps.radiatorControl;
+}
+
 /**
- * The body of a request that changes what the app does (the recirculation routine): JSON from the
+ * The body of a request that changes what the app does (the recirculation and radiator routines): JSON from the
  * dashboard itself. A page of another site can send a form or a beacon (text/plain) without asking,
  * not a JSON request: so that one cannot turn the routine on or off.
  */
