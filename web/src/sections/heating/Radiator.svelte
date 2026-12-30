@@ -6,12 +6,12 @@
   import { withGaps } from '../../dhw';
   import { barSpan, type Part } from '../../energy-view';
   import type { Span } from '../../period';
-  import { radiatorState, type RadiatorAnswer } from '../../radiator-view';
+  import { radiatorState, ROOM_GAP_SEC, roomState, type RadiatorAnswer } from '../../radiator-view';
   import type { Line } from '../../lib/charts';
   import { at, duration, fmt, nowSec, withUnit } from '../../lib/dom';
   import { periodSpan, setPeriod } from '../../lib/state';
 
-  /** The electric radiator, from its Shelly: energy, time spent heating, cost, power (bars per day over more than two days). */
+  /** The electric radiator, from its Shelly: energy, time spent heating, cost, power (bars per day over more than two days); and the bathroom's temperature. */
   let { cost }: { /** Its share of the bill; undefined while it loads, null without SolarEdge or a tariff. */ cost: number | null | undefined } = $props();
 
   const PARTS: Part[] = [{ id: 'radiator', label: 'Termosifone elettrico', color: '--radiator', href: null, value: () => 0 }];
@@ -53,6 +53,14 @@
     const gapped = withGaps(data.answer.series.ts, data.answer.series.powerW, quarter ? 1800 : 180);
     return { ts: gapped.ts, values: { power: gapped.values }, resolution: 'raw' as const };
   });
+  const room = $derived(data?.answer.room ? roomState(data.answer.room.status) : null);
+  const roomSeries = $derived.by(() => {
+    const r = data?.answer.room?.readings;
+    if (!r || r.length === 0) return null;
+    const gapped = withGaps(r.map((p) => p.ts), r.map((p) => p.temp), ROOM_GAP_SEC);
+    return { ts: gapped.ts, values: { room: gapped.values }, resolution: 'raw' as const };
+  });
+  const roomLines: Line[] = [{ key: 'room', name: 'Bagno', color: '--thermal', digits: 1, stepped: true }];
   const lines: Line[] = [{ key: 'power', name: 'Termosifone', color: '--radiator', digits: 0 }];
   // Days without readings (before the Shelly was added) are left out, never drawn as zero.
   const dayBars = $derived((data?.answer.days ?? []).filter((d) => d.coverage > 0).map((d) => ({ ts: d.ts, values: [d.kwh], line: null })));
@@ -80,6 +88,14 @@
           sub={s.heatingSec === 0 ? undefined : `${fmt((s.heatingSec / coveredSec) * 100, 0)}% del tempo · potenza massima ${fmt(s.maxW, 0)} W`}
         />
         <Card label="Adesso" value={now.value} sub={`${now.sub}${status.lastReadingTs !== null ? ` · ${at(status.lastReadingTs)}` : ''}`} tone={now.heating ? 'on' : undefined} />
+        {#if room && data.answer.room}
+          <Card
+            label="Temperatura del bagno"
+            value={room.value}
+            sub={room.ok && data.answer.room.status.lastTs !== null ? `sensore Hue · ${at(data.answer.room.status.lastTs)}` : 'il sensore non risponde'}
+            tone={room.ok ? undefined : 'warn'}
+          />
+        {/if}
       </div>
       {#if dayBars.length >= 2}
         <StackedBars
@@ -97,6 +113,13 @@
         <h3>Potenza assorbita (W)</h3>
         <TimeChart id="chart-radiator" lines={lines.map((l) => (quarter ? { ...l, stepped: true } : l))} series={power} span={data.span} />
       {/if}
+    {/if}
+    {#if roomSeries}
+      <h3>Temperatura del bagno (°C)</h3>
+      <TimeChart id="chart-bathroom" lines={roomLines} series={roomSeries} span={data.span} />
+    {/if}
+    {#if room?.note}
+      <p class="hint">{room.note}</p>
     {/if}
     {#if status.failuresInARow > 0}
       <p class="hint">Lo Shelly non risponde da {status.failuresInARow} {status.failuresInARow === 1 ? 'minuto' : 'minuti'}{status.lastError ? ` (${status.lastError})` : ''}.</p>

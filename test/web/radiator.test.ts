@@ -13,7 +13,8 @@ import { Store } from '../../src/store/store.ts';
 import { PlugReader, RADIATOR_DEVICE, storePlugReading } from '../../src/tuya/reader.ts';
 import { RADIATOR_ON_W as SERVER_ON_W } from '../../src/tuya/summary.ts';
 import { createWebServer } from '../../src/web/server.ts';
-import { RADIATOR_ON_W, radiatorState } from '../../web/src/radiator-view.ts';
+import { bathTemps, HueTemperature, storeBathTemp } from '../../src/hue/temperature.ts';
+import { RADIATOR_ON_W, radiatorState, roomState } from '../../web/src/radiator-view.ts';
 
 const NOW = Math.floor(Date.now() / 1000);
 const START = Math.floor((NOW - 4 * 86_400) / 3600) * 3600;
@@ -22,10 +23,10 @@ describe('web server, electric radiator', () => {
   let dir: string;
   let db: Db;
   const servers: Server[] = [];
-  const listen = async (radiator?: PlugReader) => {
+  const listen = async (radiator?: PlugReader, bathTemp?: HueTemperature) => {
     const tk = new TimeKeeper(() => true);
     const acquisition = { health: () => ({ ok: true }), latest: () => undefined } as unknown as Acquisition;
-    const server = createWebServer({ db, store: new Store(db, {}, tk, { maxPendingSec: 3600 }), acquisition, catalog: {}, timeKeeper: tk, staticDir: join(dir, 'dist'), log: silentLogger, ...(radiator ? { plugs: { radiator } } : {}) });
+    const server = createWebServer({ db, store: new Store(db, {}, tk, { maxPendingSec: 3600 }), acquisition, catalog: {}, timeKeeper: tk, staticDir: join(dir, 'dist'), log: silentLogger, ...(radiator ? { plugs: { radiator } } : {}), ...(bathTemp ? { bathTemp } : {}) });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     servers.push(server);
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -73,6 +74,18 @@ describe('web server, electric radiator', () => {
     const sum = body.days.reduce((a: number, d: { kwh: number }) => a + d.kwh, 0);
     assert.ok(Math.abs(sum - body.summary.kwh) < 1e-6);
   });
+
+  it('gives the bathroom temperature up to two days, only when it is read', async () => {
+    for (const [after, temp] of [[600, 19.2], [900, 19.4], [86_400, 21]] as const) storeBathTemp(db, START + after, temp);
+    const day = `/api/radiator?from=${START}&to=${START + 86_400}`;
+    assert.equal((await get(await listen(reader()), day)).body.room, null);
+    const base = await listen(reader(), new HueTemperature(db, { host: 'h', key: 'k' }, silentLogger));
+    const { room } = (await get(base, day)).body;
+    assert.deepEqual(room.readings, bathTemps(db, START, START + 86_400));
+    assert.equal(room.readings.length, 2);
+    assert.equal(room.status.lastTemp, null);
+    assert.equal((await get(base, `/api/radiator?from=${START}&to=${START + 3 * 86_400}`)).body.room.readings, null);
+  });
 });
 
 describe('dashboard: electric radiator', () => {
@@ -83,6 +96,16 @@ describe('dashboard: electric radiator', () => {
     assert.deepEqual(radiatorState(0, true), { value: 'Spento', sub: 'non assorbe corrente', heating: false }, 'its own switch');
     assert.equal(radiatorState(0, null).value, 'Spento', 'relay not known yet');
     assert.deepEqual(radiatorState(null, true), { value: '—', sub: 'nessuna lettura', heating: false });
+  });
+
+  it('gives the bathroom temperature, and says when its sensor needs a hand', () => {
+    const status = { lastTs: NOW, lastTemp: 19.2, changedTs: NOW, battery: 80, failuresInARow: 0, lastError: null };
+    assert.deepEqual(roomState(status), { value: '19,2 °C', ok: true, note: null });
+    assert.match(roomState({ ...status, battery: 6 }).note!, /pila .* al 6%/);
+    const lost = roomState({ ...status, failuresInARow: 3, lastError: 'Hue: sensor connectivity_issue' });
+    assert.equal(lost.value, '—', 'an old value is not shown as the temperature now');
+    assert.match(lost.note!, /da 3 minuti \(Hue: sensor connectivity_issue\)/);
+    assert.equal(roomState({ ...status, lastTs: null, lastTemp: null }).value, '—', 'before the first reading');
   });
 
   it('uses the server\'s threshold', () => {
