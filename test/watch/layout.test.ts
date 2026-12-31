@@ -54,8 +54,48 @@ describe('watch layout', () => {
     assert.ok(above.findIndex((i) => i.kind === 'text' && i.text.startsWith('Il telefono')) < above.findIndex((i) => i.kind === 'card'));
   });
 
-  it('says on the button that it is reading', () => {
+  it('says on the button that it is waiting', () => {
     const button = (busy: boolean) => layout(ROUND, { busy }, measure).find((i) => i.kind === 'button')!;
-    assert.deepEqual([button(true).text, button(false).text], ['Leggo…', 'Aggiorna']);
+    assert.deepEqual([button(true).text, button(false).text], ['Attendi…', 'Aggiorna']);
+  });
+
+  const ACTION = { label: 'Acqua calda adesso', confirm: 'Accendo la pompa del ricircolo?' };
+  const buttons = (items: Item[]) => items.filter((i) => i.kind === 'button');
+
+  for (const [name, screen] of [['round', ROUND], ['square', SQUARE]] as const) {
+    it(`offers the command at the top of the ${name} screen, and asks before giving it`, () => {
+      const home = layout(screen, { at: '15:07', rows: ROWS, action: ACTION, busy: false }, measure);
+      const ask = buttons(home)[0]!;
+      assert.deepEqual([ask.press, ask.text], ['ask', 'Acqua calda adesso']);
+      assert.ok(measure(ask.text, ask.size, ask.w) <= ask.h && ask.text.length * ask.size * 0.55 <= ask.w, 'on one line');
+      const firstCard = home.find((i) => i.kind === 'card')!;
+      assert.ok(ask.y + ask.h <= firstCard.y);
+
+      const items = layout(screen, { at: '15:07', rows: ROWS, action: ACTION, asking: true, busy: false }, measure);
+      assert.deepEqual(items.map((i) => (i.kind === 'button' ? i.press : i.kind)), ['text', 'confirm', 'cancel']);
+      for (const i of [ask, ...items]) if (screen.round) assert.ok(fits(screen, i), JSON.stringify(i));
+      for (const i of items) assert.ok(i.y >= 0 && i.y + i.h <= screen.height, 'no scrolling');
+      for (let n = 1; n < items.length; n++) assert.ok(items[n]!.y >= items[n - 1]!.y + items[n - 1]!.h);
+      const confirm = items[1]!;
+      assert.ok(confirm.y >= ask.y + ask.h, 'a double touch does not confirm');
+    });
+  }
+
+  it('says why not in place of the button, unless a message is there', () => {
+    const off = { ...ACTION, off: 'La pompa è già accesa' };
+    const view = { at: '15:07', rows: ROWS, action: off, busy: false };
+    const texts = (items: Item[]) => items.flatMap((i) => (i.kind === 'text' ? [i.text] : []));
+    const plain = layout(ROUND, view, measure);
+    assert.deepEqual(buttons(plain).map((b) => b.press), ['refresh']);
+    assert.ok(texts(plain).includes(off.off));
+    const told = layout(ROUND, { ...view, message: 'Pompa accesa: acqua calda in 2–4 minuti', tone: 'on' }, measure);
+    assert.ok(!texts(told).includes(off.off));
+    const message = told.find((i) => i.kind === 'text' && i.text.startsWith('Pompa accesa'))!;
+    const warning = layout(ROUND, { ...view, message: 'Pompa accesa' }, measure).find((i) => i.kind === 'text' && i.text.startsWith('Pompa accesa'))!;
+    assert.ok(message.kind === 'text' && warning.kind === 'text' && message.color !== warning.color);
+  });
+
+  it('offers no command without the home on the screen', () => {
+    assert.deepEqual(buttons(layout(ROUND, { action: ACTION, busy: false }, measure)).map((b) => b.press), ['refresh']);
   });
 });

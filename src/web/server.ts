@@ -18,7 +18,7 @@ import { lastScan } from '../offers/scan.ts';
 import { cyclesAnswer } from './cycles.ts';
 import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
 import { overviewAnswer, type OverviewAnswer } from './overview.ts';
-import { watchAnswer } from './watch.ts';
+import { HOT_WATER, orLate, watchAnswer, type WatchAnswer } from './watch.ts';
 import { DHW_DEVICE, plugRows, RADIATOR_DEVICE, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
 import { dhwDays, quarterAverages, radiatorDays, summarizeDhw, summarizeRadiator, summarizeRecirc, type PlugRow } from '../tuya/summary.ts';
 import type { Db } from '../store/db.ts';
@@ -28,7 +28,7 @@ import { accessToken } from './access-jwt.ts';
 import { bathTemps, type HueTemperature } from '../hue/temperature.ts';
 import type { RecircInputs } from '../recirc/inputs.ts';
 import type { RadiatorController } from '../control/radiator.ts';
-import type { RecircController } from '../control/recirc.ts';
+import type { RecircController, RequestResult } from '../control/recirc.ts';
 import * as radiatorSettings from '../radiator/settings.ts';
 import { DEFAULT_SETTINGS, LIMITS, rulesOf, validateSettings } from '../recirc/settings.ts';
 import { simulate } from '../recirc/simulate.ts';
@@ -55,7 +55,7 @@ export interface WebDeps {
   access?: { verify(token: string): Promise<string | null> };
   /**
    * Cloudflare Access for the watch app (watch/), a separate application on the path `/api/watch` with
-   * its own audience: its tokens open that route and nothing else. Unset = no watch from outside.
+   * its own audience: its tokens open that path's two routes and nothing else. Unset = no watch from outside.
    */
   watchAccess?: { verify(token: string): Promise<string | null> };
   /** SolarEdge photovoltaic data; unset = not configured. */
@@ -82,6 +82,9 @@ const MAX_SPAN_SEC = 400 * 24 * 3600;
 const MAX_NOTE_LENGTH = 1000;
 /** The route of the watch app, the only one open to its Access token. */
 const WATCH_ROUTE = 'GET /api/watch';
+const WATCH_COMMAND = 'POST /api/watch';
+/** The watch waits for a command's outcome this long; the plug may take longer, tried three times. */
+const WATCH_WAIT_MS = 10_000;
 /** The bathroom's temperature (read every minute or so) is not shown on the watch when older than this. */
 const BATH_OLD_SEC = 30 * 60;
 
@@ -114,8 +117,9 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 /**
- * Dashboard and JSON API. Everything is read-only except `POST /api/notes`,
- * which only writes a note into the app's own database (never to the bus).
+ * Dashboard and JSON API. Nothing here writes to the bus. `POST /api/notes` writes a note into the
+ * app's own database; the commands (`readCommand`) are the settings of the two routines, "heat now" on
+ * the radiator and hot water from the watch, each carried out by its controller within its own limits.
  */
 export function createWebServer(deps: WebDeps): Server {
   const processKeys = new Set(metricsOf(deps.catalog, 'process').map(([k]) => k));
@@ -136,14 +140,14 @@ export function createWebServer(deps: WebDeps): Server {
     // The first page in one answer: problems, now, today against yesterday at the same time, the last
     // 24 hours, offers, latest events.
     'GET /api/overview': () => overview(deps),
-    // The same, in a few lines ready for the watch: the only route the watch's token opens.
-    [WATCH_ROUTE]: () => {
-      const recirc = deps.recircControl?.status(nowSec());
-      const bath = deps.bathTemp?.status();
-      return watchAnswer(overview(deps), {
-        recirc: recirc ? { ...recirc, running: recirc.running !== null } : null,
-        bathTemp: bath && bath.lastTs !== null && nowSec() - bath.lastTs <= BATH_OLD_SEC ? bath.lastTemp : null,
-      });
+    // The same, in a few lines ready for the watch, and the watch's only command: hot water now. The
+    // watch's token opens these two and nothing else.
+    [WATCH_ROUTE]: () => watch(deps),
+    [WATCH_COMMAND]: async (req) => {
+      const { command } = ((await readCommand(req)) ?? {}) as { command?: unknown };
+      if (command !== HOT_WATER) throw new HttpError(400, 'Comando sconosciuto');
+      if (!deps.recircControl) throw new HttpError(404, 'Routine del ricircolo non disponibile (RECIRC_CONTROL)');
+      return watch(deps, await orLate(deps.recircControl.request(nowSec()), WATCH_WAIT_MS));
     },
     'GET /api/series': (_req, url) => series(deps, processKeys, url),
     // Totals of the dashboard period: counter, yield, estimated COP, compressor, cycles, flow, weather.
@@ -315,7 +319,7 @@ export function createWebServer(deps: WebDeps): Server {
     if (
       isRemote(req) &&
       !(await accessAllowed(req, deps.access)) &&
-      !(routeName === WATCH_ROUTE && (await accessAllowed(req, deps.watchAccess))) &&
+      !((routeName === WATCH_ROUTE || routeName === WATCH_COMMAND) && (await accessAllowed(req, deps.watchAccess))) &&
       !remoteAllowed(req, deps.remoteAuth)
     ) {
       res.writeHead(deps.remoteAuth ? 401 : 403, {
@@ -376,6 +380,21 @@ function remoteAllowed(req: IncomingMessage, auth: WebDeps['remoteAuth']): boole
 function sameSecret(given: string, expected: string): boolean {
   const hash = (s: string) => createHash('sha256').update(s).digest();
   return timingSafeEqual(hash(given), hash(expected));
+}
+
+function watch(deps: WebDeps, result?: RequestResult | 'late'): WatchAnswer {
+  const t = nowSec();
+  const control = deps.recircControl;
+  const pump = control?.status(t);
+  const bath = deps.bathTemp?.status();
+  return watchAnswer(
+    overview(deps),
+    {
+      recirc: control && pump ? { ...pump, running: pump.running !== null, request: control.requestState(t) } : null,
+      bathTemp: bath && bath.lastTs !== null && t - bath.lastTs <= BATH_OLD_SEC ? bath.lastTemp : null,
+    },
+    result,
+  );
 }
 
 function overview(deps: WebDeps): OverviewAnswer {

@@ -23,17 +23,21 @@ export function parseLink(text) {
   return { url: `https://${host}/api/watch`, host, id, secret }
 }
 
-/** @param {Link} link */
-export function requestOf(link) {
-  return {
-    url: link.url,
-    method: 'GET',
-    headers: { 'CF-Access-Client-Id': link.id, 'CF-Access-Client-Secret': link.secret },
-  }
+/**
+ * Reads the home, or gives it a command: the server takes only `hot_water`.
+ * @param {Link} link
+ * @param {string} [command]
+ */
+export function requestOf(link, command) {
+  const headers = { 'CF-Access-Client-Id': link.id, 'CF-Access-Client-Secret': link.secret }
+  if (!command) return { url: link.url, method: 'GET', headers }
+  return { url: link.url, method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ command }) }
 }
 
 /** @typedef {{ label: string, value: string, detail?: string, tone: string }} Row */
-/** @typedef {{ at: string, rows: Row[], error?: undefined } | { error: string }} Answer */
+/** @typedef {{ label: string, confirm: string, off?: string }} Action The command on offer; `off`: why not now. */
+/** @typedef {{ done: boolean, message: string }} Outcome How a command went. */
+/** @typedef {{ at: string, rows: Row[], action?: Action, outcome?: Outcome, error?: undefined } | { error: string }} Answer */
 
 /**
  * What the watch gets of the server's response: its rows, or one line that says what to do.
@@ -54,8 +58,12 @@ export function answerOf(res) {
       return { error: 'Accesso rifiutato: controlla il codice sul telefono' }
     }
   }
-  const data = /** @type {{ v?: unknown, at?: unknown, rows?: unknown } | null | undefined} */ (body)
+  const data = /** @type {{ v?: unknown, at?: unknown, rows?: unknown, action?: Action, outcome?: Outcome } | null | undefined} */ (body)
   if (!data || !Array.isArray(data.rows)) return { error: 'Risposta non valida' }
   if (data.v !== 1) return { error: "Aggiorna l'app dell'orologio" }
-  return { at: String(data.at), rows: data.rows }
+  /** @type {Answer} */
+  const answer = { at: String(data.at), rows: data.rows }
+  if (data.action) answer.action = data.action
+  if (data.outcome) answer.outcome = data.outcome
+  return answer
 }

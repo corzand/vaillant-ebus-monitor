@@ -16,6 +16,14 @@ describe('watch link code', () => {
     });
   });
 
+  it('sends a command as JSON, to the same address with the same token', () => {
+    const link = parseLink(`https://pdc.example.org ${ID} ${SECRET}`)!;
+    const read = requestOf(link);
+    assert.ok(!('body' in read), 'a reading carries no command');
+    const command = requestOf(link, 'hot_water');
+    assert.deepEqual(command, { url: read.url, method: 'POST', headers: { ...read.headers, 'Content-Type': 'application/json' }, body: '{"command":"hot_water"}' });
+  });
+
   it('refuses a code cut short, and an address where the token would travel in the clear', () => {
     for (const code of [undefined, null, '', 'https://pdc.example.org', `https://pdc.example.org ${ID}`, `http://pdc.example.org ${ID} ${SECRET}`, `https://pdc.example.org/x ${ID} ${SECRET}`, `https://pdc.example.org ${SECRET} ${ID}`]) {
       assert.equal(parseLink(code), null, String(code));
@@ -30,6 +38,12 @@ describe('watch answer', () => {
     const expected = { at: '15:07', rows: body.rows };
     assert.deepEqual(answerOf({ status: 200, body }), expected);
     assert.deepEqual(answerOf({ status: 200, body: JSON.stringify(body) }), expected);
+  });
+
+  it('takes the command on offer and how the last one went', () => {
+    const action = { label: 'Acqua calda adesso', confirm: 'Accendo?' };
+    const outcome = { done: true, message: 'Pompa accesa' };
+    assert.deepEqual(answerOf({ status: 200, body: { ...body, action, outcome } }), { at: '15:07', rows: body.rows, action, outcome });
   });
 
   it('says what to do when there are none', () => {
