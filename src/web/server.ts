@@ -17,7 +17,8 @@ import type { Bucket } from '../analytics/house.ts';
 import { lastScan } from '../offers/scan.ts';
 import { cyclesAnswer } from './cycles.ts';
 import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
-import { overviewAnswer } from './overview.ts';
+import { overviewAnswer, type OverviewAnswer } from './overview.ts';
+import { watchAnswer } from './watch.ts';
 import { DHW_DEVICE, plugRows, RADIATOR_DEVICE, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
 import { dhwDays, quarterAverages, radiatorDays, summarizeDhw, summarizeRadiator, summarizeRecirc, type PlugRow } from '../tuya/summary.ts';
 import type { Db } from '../store/db.ts';
@@ -52,6 +53,11 @@ export interface WebDeps {
    * Unset = only `remoteAuth` applies.
    */
   access?: { verify(token: string): Promise<string | null> };
+  /**
+   * Cloudflare Access for the watch app (watch/), a separate application on the path `/api/watch` with
+   * its own audience: its tokens open that route and nothing else. Unset = no watch from outside.
+   */
+  watchAccess?: { verify(token: string): Promise<string | null> };
   /** SolarEdge photovoltaic data; unset = not configured. */
   solar?: SolarSync;
   /** Names of the cars whose charging is recognised (EV_CARS), in their order; unset = none. */
@@ -74,6 +80,10 @@ export interface WebDeps {
 export const RAW_SERIES_MAX_SEC = 2 * 24 * 3600;
 const MAX_SPAN_SEC = 400 * 24 * 3600;
 const MAX_NOTE_LENGTH = 1000;
+/** The route of the watch app, the only one open to its Access token. */
+const WATCH_ROUTE = 'GET /api/watch';
+/** The bathroom's temperature (read every minute or so) is not shown on the watch when older than this. */
+const BATH_OLD_SEC = 30 * 60;
 
 /** A route answer that is not JSON: the OAuth redirect and its result page. */
 class RawResponse {
@@ -125,23 +135,15 @@ export function createWebServer(deps: WebDeps): Server {
     },
     // The first page in one answer: problems, now, today against yesterday at the same time, the last
     // 24 hours, offers, latest events.
-    'GET /api/overview': () => {
-      const current = deps.timeKeeper.toUnix(deps.timeKeeper.stamp());
-      if (current === null) throw new HttpError(503, 'Ora del sistema non ancora sincronizzata');
-      const process = deps.acquisition.latest('process');
-      const plugs = deps.plugs ?? {};
-      return overviewAnswer(
-        {
-          db: deps.db,
-          health: deps.acquisition.health(),
-          process: process ? { ts: deps.timeKeeper.toUnix(process.stamp), values: process.values } : null,
-          pending: deps.store.pendingRows('process'),
-          solar: deps.solar ? { energy: energyDeps(deps, deps.solar), authorized: deps.solar.status(current).authorized } : null,
-          cars: deps.cars ?? [],
-          plugs: { ...(plugs.dhw ? { dhw: plugs.dhw.status() } : {}), ...(plugs.recirc ? { recirc: plugs.recirc.status() } : {}), ...(plugs.radiator ? { radiator: plugs.radiator.status() } : {}) },
-        },
-        current,
-      );
+    'GET /api/overview': () => overview(deps),
+    // The same, in a few lines ready for the watch: the only route the watch's token opens.
+    [WATCH_ROUTE]: () => {
+      const recirc = deps.recircControl?.status(nowSec());
+      const bath = deps.bathTemp?.status();
+      return watchAnswer(overview(deps), {
+        recirc: recirc ? { ...recirc, running: recirc.running !== null } : null,
+        bathTemp: bath && bath.lastTs !== null && nowSec() - bath.lastTs <= BATH_OLD_SEC ? bath.lastTemp : null,
+      });
     },
     'GET /api/series': (_req, url) => series(deps, processKeys, url),
     // Totals of the dashboard period: counter, yield, estimated COP, compressor, cycles, flow, weather.
@@ -309,7 +311,13 @@ export function createWebServer(deps: WebDeps): Server {
 
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    if (isRemote(req) && !(await accessAllowed(req, deps.access)) && !remoteAllowed(req, deps.remoteAuth)) {
+    const routeName = `${req.method} ${url.pathname}`;
+    if (
+      isRemote(req) &&
+      !(await accessAllowed(req, deps.access)) &&
+      !(routeName === WATCH_ROUTE && (await accessAllowed(req, deps.watchAccess))) &&
+      !remoteAllowed(req, deps.remoteAuth)
+    ) {
       res.writeHead(deps.remoteAuth ? 401 : 403, {
         'Content-Type': 'text/plain; charset=utf-8',
         ...(deps.remoteAuth ? { 'WWW-Authenticate': 'Basic realm="Pompa di calore", charset="UTF-8"' } : {}),
@@ -317,7 +325,7 @@ export function createWebServer(deps: WebDeps): Server {
       res.end(deps.remoteAuth ? 'Accesso riservato' : 'Accesso remoto non configurato');
       return;
     }
-    const route = routes[`${req.method} ${url.pathname}`];
+    const route = routes[routeName];
     try {
       if (route) {
         const body = await route(req, url);
@@ -368,6 +376,25 @@ function remoteAllowed(req: IncomingMessage, auth: WebDeps['remoteAuth']): boole
 function sameSecret(given: string, expected: string): boolean {
   const hash = (s: string) => createHash('sha256').update(s).digest();
   return timingSafeEqual(hash(given), hash(expected));
+}
+
+function overview(deps: WebDeps): OverviewAnswer {
+  const current = deps.timeKeeper.toUnix(deps.timeKeeper.stamp());
+  if (current === null) throw new HttpError(503, 'Ora del sistema non ancora sincronizzata');
+  const process = deps.acquisition.latest('process');
+  const plugs = deps.plugs ?? {};
+  return overviewAnswer(
+    {
+      db: deps.db,
+      health: deps.acquisition.health(),
+      process: process ? { ts: deps.timeKeeper.toUnix(process.stamp), values: process.values } : null,
+      pending: deps.store.pendingRows('process'),
+      solar: deps.solar ? { energy: energyDeps(deps, deps.solar), authorized: deps.solar.status(current).authorized } : null,
+      cars: deps.cars ?? [],
+      plugs: { ...(plugs.dhw ? { dhw: plugs.dhw.status() } : {}), ...(plugs.recirc ? { recirc: plugs.recirc.status() } : {}), ...(plugs.radiator ? { radiator: plugs.radiator.status() } : {}) },
+    },
+    current,
+  );
 }
 
 function now(deps: WebDeps) {

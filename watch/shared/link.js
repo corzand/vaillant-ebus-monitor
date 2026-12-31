@@ -1,0 +1,61 @@
+// @ts-check
+/**
+ * The link code typed once in the app's settings on the phone: "https://host id secret", the
+ * dashboard's address and the Cloudflare Access service token of the watch. It is never in the code:
+ * the package goes through Zepp's servers when it is installed.
+ */
+
+/** @typedef {{ url: string, host: string, id: string, secret: string }} Link */
+
+/**
+ * @param {unknown} text
+ * @returns {Link | null} null when the code is missing or not one
+ */
+export function parseLink(text) {
+  if (typeof text !== 'string') return null
+  const parts = text.trim().split(/\s+/)
+  if (parts.length !== 3) return null
+  const [address, id, secret] = /** @type {[string, string, string]} */ (parts)
+  // https only: the token travels in the headers.
+  const m = /^https:\/\/([a-z0-9.-]+(?::\d+)?)\/?$/i.exec(address)
+  if (!m || !/^[\w-]+\.access$/.test(id) || !/^[\w-]{20,}$/.test(secret)) return null
+  const host = /** @type {string} */ (m[1])
+  return { url: `https://${host}/api/watch`, host, id, secret }
+}
+
+/** @param {Link} link */
+export function requestOf(link) {
+  return {
+    url: link.url,
+    method: 'GET',
+    headers: { 'CF-Access-Client-Id': link.id, 'CF-Access-Client-Secret': link.secret },
+  }
+}
+
+/** @typedef {{ label: string, value: string, detail?: string, tone: string }} Row */
+/** @typedef {{ at: string, rows: Row[], error?: undefined } | { error: string }} Answer */
+
+/**
+ * What the watch gets of the server's response: its rows, or one line that says what to do.
+ * @param {{ status?: number, body?: unknown }} res
+ * @returns {Answer}
+ */
+export function answerOf(res) {
+  const { status } = res
+  if (status === 401 || status === 403) return { error: 'Accesso rifiutato: controlla il codice sul telefono' }
+  if (typeof status === 'number' && status >= 500) return { error: 'Il Raspberry Pi non risponde' }
+  let body = res.body
+  // Depending on the phone the body comes parsed or as text.
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body)
+    } catch {
+      // A page instead of data: Cloudflare's login, the token was not accepted.
+      return { error: 'Accesso rifiutato: controlla il codice sul telefono' }
+    }
+  }
+  const data = /** @type {{ v?: unknown, at?: unknown, rows?: unknown } | null | undefined} */ (body)
+  if (!data || !Array.isArray(data.rows)) return { error: 'Risposta non valida' }
+  if (data.v !== 1) return { error: "Aggiorna l'app dell'orologio" }
+  return { at: String(data.at), rows: data.rows }
+}

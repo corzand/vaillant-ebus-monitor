@@ -1,0 +1,15 @@
+{
+  "name": "pdc-watch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The home on the wrist: a Zepp OS mini app that reads GET /api/watch",
+  "scripts": {
+    "build": "npx --yes @zeppos/zeus-cli@1.10.3 build",
+    "login": "npx --yes @zeppos/zeus-cli@1.10.3 login",
+    "preview": "npx --yes @zeppos/zeus-cli@1.10.3 preview"
+  },
+  "dependencies": {
+    "@zeppos/zml": "0.0.50"
+  }
+}

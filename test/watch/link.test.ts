@@ -1,0 +1,43 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { answerOf, parseLink, requestOf } from '../../watch/shared/link.js';
+
+const ID = '0123456789abcdef0123456789abcdef.access';
+const SECRET = 'f'.repeat(64);
+
+describe('watch link code', () => {
+  it('reads address, id and secret, with the spaces a paste brings', () => {
+    const link = parseLink(`  https://pdc.example.org/ ${ID}\n${SECRET} `)!;
+    assert.deepEqual(link, { url: 'https://pdc.example.org/api/watch', host: 'pdc.example.org', id: ID, secret: SECRET });
+    assert.deepEqual(requestOf(link), {
+      url: 'https://pdc.example.org/api/watch',
+      method: 'GET',
+      headers: { 'CF-Access-Client-Id': ID, 'CF-Access-Client-Secret': SECRET },
+    });
+  });
+
+  it('refuses a code cut short, and an address where the token would travel in the clear', () => {
+    for (const code of [undefined, null, '', 'https://pdc.example.org', `https://pdc.example.org ${ID}`, `http://pdc.example.org ${ID} ${SECRET}`, `https://pdc.example.org/x ${ID} ${SECRET}`, `https://pdc.example.org ${SECRET} ${ID}`]) {
+      assert.equal(parseLink(code), null, String(code));
+    }
+  });
+});
+
+describe('watch answer', () => {
+  const body = { v: 1, at: '15:07', rows: [{ label: 'Esterna', value: '5,3 °C', tone: 'off' }] };
+
+  it('takes the rows, parsed or as text', () => {
+    const expected = { at: '15:07', rows: body.rows };
+    assert.deepEqual(answerOf({ status: 200, body }), expected);
+    assert.deepEqual(answerOf({ status: 200, body: JSON.stringify(body) }), expected);
+  });
+
+  it('says what to do when there are none', () => {
+    const error = (res: Parameters<typeof answerOf>[0]) => answerOf(res).error;
+    assert.match(error({ status: 403, body: 'Forbidden' })!, /Accesso rifiutato/);
+    assert.match(error({ status: 200, body: '<!DOCTYPE html><title>Sign in</title>' })!, /Accesso rifiutato/);
+    assert.match(error({ status: 530, body: '' })!, /Raspberry/);
+    assert.match(error({ status: 200, body: { ...body, v: 2 } })!, /Aggiorna/);
+    assert.match(error({ status: 200, body: { error: 'x' } })!, /non valida/);
+  });
+});

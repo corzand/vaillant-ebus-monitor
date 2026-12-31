@@ -53,6 +53,11 @@ export interface Config {
   remoteAuth: { user: string; password: string } | undefined;
   /** Cloudflare Access in front of the tunnel: team domain and the dashboard application's AUD tag. */
   access: { teamDomain: string; aud: string } | undefined;
+  /**
+   * Cloudflare Access for the watch app (watch/): the AUD tag of the application on the path
+   * `/api/watch` (ACCESS_WATCH_AUD), which opens that route alone. Unset = no watch from outside.
+   */
+  watchAccess: { teamDomain: string; aud: string } | undefined;
   /** SolarEdge photovoltaic data from the cloud API (read only); unset = not read. */
   solarEdge: (SolarEdgeConfig & { tokenFile: string }) | undefined;
   /**
@@ -147,6 +152,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     healthcheckBusUrl: env['HEALTHCHECK_BUS_URL'] || undefined,
     remoteAuth: remoteAuth(env),
     access: env['ACCESS_TEAM_DOMAIN'] && env['ACCESS_AUD'] ? { teamDomain: env['ACCESS_TEAM_DOMAIN'], aud: env['ACCESS_AUD'] } : undefined,
+    watchAccess: watchAccess(env),
     clockSync: {
       enabled: env['CLOCK_SYNC'] === 'on',
       ebusctlHost: env['EBUSCTL_HOST'] || new URL(env['EBUSD_URL'] ?? 'http://localhost:8080').hostname,
@@ -172,6 +178,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     regulatedFromArera: regulatedConfig(env),
     offers: offersConfig(env),
   };
+}
+
+function watchAccess(env: NodeJS.ProcessEnv): Config['watchAccess'] {
+  const aud = env['ACCESS_WATCH_AUD'];
+  if (!aud) return undefined;
+  const teamDomain = env['ACCESS_TEAM_DOMAIN'];
+  if (!teamDomain) throw new Error('ACCESS_WATCH_AUD needs ACCESS_TEAM_DOMAIN');
+  // The same tag would not limit anything: the dashboard's opens every route.
+  if (aud === env['ACCESS_AUD']) throw new Error('ACCESS_WATCH_AUD is the tag of a separate Access application, not ACCESS_AUD');
+  return { teamDomain, aud };
 }
 
 function residentConfig(env: NodeJS.ProcessEnv): boolean {
