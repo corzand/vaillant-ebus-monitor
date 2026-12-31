@@ -30,6 +30,8 @@ export interface RoutineStatus {
   boostUntil: number | null;
   temp: number | null;
   lastMotion: number | null;
+  /** Since when the household has said it is out; null when it is in. */
+  outSince: number | null;
   failing: boolean;
 }
 
@@ -123,6 +125,8 @@ export const sameSettings = (a: Omit<RadiatorSettings, 'enabled'>, b: Omit<Radia
 
 const degrees = (t: number) => `${t.toLocaleString('it-IT', { maximumFractionDigits: 1 })} °C`;
 
+const sinceLabel = (sec: number): string => (sec < 3600 ? `${Math.max(1, Math.floor(sec / 60))} min` : sec < 7200 ? 'un’ora' : `${Math.floor(sec / 3600)} ore`);
+
 /** What the routine is doing, for its card. */
 export function routineState(s: RoutineStatus, settings: RadiatorSettings, now: number, clock: (ts: number) => string): { value: string; sub: string; tone: 'on' | 'warn' | undefined } {
   if (!s.enabled) return { value: 'spenta', sub: 'il termosifone resta come lo lasci dallo Shelly', tone: undefined };
@@ -135,6 +139,8 @@ export function routineState(s: RoutineStatus, settings: RadiatorSettings, now: 
   switch (s.idle) {
     case 'warm':
       return { value: 'in attesa', sub: `caldo abbastanza: riparte sotto ${degrees(settings.target - settings.hysteresis)}`, tone: undefined };
+    case 'out':
+      return { value: 'siete fuori', sub: `da ${sinceLabel(now - (s.outSince ?? now))}: riprende quando lo dite, o con un movimento in bagno`, tone: undefined };
     case 'away':
       return { value: 'casa vuota', sub: seen, tone: undefined };
     case 'nobody':
@@ -159,6 +165,8 @@ export function radiatorStop(stop: string): string {
       return 'temperatura raggiunta';
     case 'hours':
       return 'fine dell’orario';
+    case 'out':
+      return 'siete usciti';
     case 'away':
     case 'nobody':
       return 'nessuno in casa';

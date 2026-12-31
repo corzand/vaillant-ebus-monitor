@@ -25,6 +25,9 @@ import {
  * feeding the water heater and its recirculation pump. The meter gives only the total, so the two are
  * told apart by the pump's switch: the pump draws `recircW` while its outlet is on, and the rest of the
  * total is the water heater's. Anything on another outlet counts as water heater.
+ *
+ * An outlet with nothing plugged in can be the "away" switch, turned on and off by a voice assistant through
+ * the strip's own app: read here, and only ever switched off (src/control/away.ts).
  */
 export interface StripConfig {
   host: string;
@@ -36,6 +39,8 @@ export interface StripConfig {
   dhwOutlet?: Outlet;
   /** The only outlet this app may switch on and off. */
   recircOutlet?: Outlet;
+  /** The "away" switch: an empty outlet, on while nobody is at home. */
+  awayOutlet?: Outlet;
   /** What the recirculation pump draws when on, W. */
   recircW: number;
 }
@@ -62,14 +67,20 @@ export class PowerStrip {
   private queue: Promise<unknown> = Promise.resolve();
   /** The reading under way, shared by the water heater and the pump. */
   private reading: Promise<StripStatus> | null = null;
+  private away: boolean | null = null;
 
   constructor(config: StripConfig) {
     if (config.recircOutlet !== undefined && config.recircOutlet === config.dhwOutlet) throw new Error('Power strip: the pump and the water heater need different outlets');
+    if (config.awayOutlet !== undefined && (config.awayOutlet === config.dhwOutlet || config.awayOutlet === config.recircOutlet)) throw new Error('Power strip: the "away" switch needs an outlet of its own');
     this.config = config;
   }
 
   status(): Promise<StripStatus> {
-    this.reading ??= this.serial(() => readStrip(this.config)).finally(() => {
+    this.reading ??= this.serial(async () => {
+      const status = await readStrip(this.config);
+      if (this.config.awayOutlet !== undefined) this.away = status.outlets[this.config.awayOutlet];
+      return status;
+    }).finally(() => {
       this.reading = null;
     });
     return this.reading;
@@ -103,6 +114,18 @@ export class PowerStrip {
   async turnOnWaterHeater(now: number = Math.floor(Date.now() / 1000)): Promise<boolean> {
     const outlet = this.waterHeaterOutlet();
     return this.serial(() => switchOutlet(this.config, outlet, true, now));
+  }
+
+  /** The "away" switch as last seen, by a reading or by the command below; null before the first one, or without such an outlet. */
+  awayOn(): boolean | null {
+    return this.away;
+  }
+
+  /** Switches the "away" switch off, and answers the state then reported. There is no way to switch it on from here. */
+  async turnOffAway(now: number = Math.floor(Date.now() / 1000)): Promise<boolean> {
+    const outlet = this.config.awayOutlet;
+    if (outlet === undefined) throw new Error('Refused: no outlet set for the "away" switch');
+    return this.serial(async () => (this.away = await switchOutlet(this.config, outlet, false, now)));
   }
 
   private waterHeaterOutlet(): Outlet {

@@ -10,6 +10,7 @@ import type { Db } from '../store/db.ts';
 import { insertEvent } from '../store/queries.ts';
 import type { PlugReader } from '../tuya/reader.ts';
 import { RADIATOR_ON_W } from '../tuya/summary.ts';
+import type { AwaySwitch } from './away.ts';
 
 /**
  * The electric radiator's routine: switches its Shelly, and only that Shelly, as src/radiator/logic.ts
@@ -51,6 +52,8 @@ export interface RadiatorControllerDeps {
   reader: Pick<PlugReader, 'status' | 'exclusive'>;
   room: () => BathTempStatus;
   lastMotion: () => UnixSeconds | null;
+  /** The "away" switch; unset = there is none. */
+  away?: Pick<AwaySwitch, 'outSince' | 'backTs'>;
   notifier: Notifier;
   log: Logger;
   clock?: () => UnixSeconds;
@@ -76,10 +79,11 @@ export class RadiatorController {
   private run: Running | null = null;
   /** An "off" not confirmed yet: tried again at every tick. */
   private offPending = false;
-  /** A radiator left on by hand is switched off once: when the routine is turned on, and when a window ends. */
+  /** A radiator left on by hand is switched off once: when the routine is turned on, when a window ends and when the household goes out. */
   private takeOver = false;
   private lastOff: UnixSeconds = 0;
   private wasOpen = false;
+  private wasOut = false;
   /** `changedTs` of a temperature found stuck: not trusted until it changes. */
   private frozenAt: UnixSeconds | null = null;
   private idle: IdleReason | null = null;
@@ -150,6 +154,8 @@ export class RadiatorController {
       boostUntil: this.logic.boostUntil(now),
       temp: this.temperature(now),
       lastMotion: this.d.lastMotion(),
+      /** Since when the household has been out, as told by the "away" switch; null when it is in. */
+      outSince: this.d.away?.outSince() ?? null,
       failing: this.failingSince !== null,
     };
   }
@@ -167,7 +173,13 @@ export class RadiatorController {
     this.checkFrozen(now);
     if (this.run && now - this.run.start >= MAX_RUN_SEC) await this.stopLong(now);
     const temp = this.temperature(now);
-    const decision = this.logic.decide(now, { temp, lastMotion: this.d.lastMotion() });
+    const out = (this.d.away?.outSince() ?? null) !== null;
+    if (out && !this.wasOut) {
+      this.logic.cancelBoost();
+      this.takeOver = true;
+    }
+    this.wasOut = out;
+    const decision = this.logic.decide(now, { temp, lastMotion: this.lastSeen(), out });
     this.idle = decision.heat ? null : decision.reason;
     if (decision.heat) {
       if (!this.run) await this.start(now, decision.reason, temp!);
@@ -179,6 +191,13 @@ export class RadiatorController {
     this.wasOpen = open;
     if (this.takeOver) await this.takeOverRelay(now);
     await this.watch(now, temp);
+  }
+
+  /** When somebody was last at home: seen in the bathroom, or said to be back. */
+  private lastSeen(): UnixSeconds | null {
+    const motion = this.d.lastMotion();
+    const back = this.d.away?.backTs() ?? null;
+    return motion === null || back === null ? (motion ?? back) : Math.max(motion, back);
   }
 
   private temperature(now: UnixSeconds): number | null {

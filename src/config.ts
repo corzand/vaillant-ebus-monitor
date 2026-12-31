@@ -313,8 +313,11 @@ function stripConfig(env: NodeJS.ProcessEnv): StripConfig | undefined {
   const dhwOutlet = outlet(env, 'TUYA_STRIP_DHW_OUTLET');
   const recircOutlet = outlet(env, 'TUYA_STRIP_RECIRC_OUTLET');
   if (dhwOutlet === undefined && recircOutlet === undefined) throw new Error('TUYA_STRIP_HOST needs TUYA_STRIP_DHW_OUTLET or TUYA_STRIP_RECIRC_OUTLET');
+  const awayOutlet = outlet(env, 'TUYA_STRIP_AWAY_OUTLET');
   // The water heater's outlet must never be the one switched.
   if (dhwOutlet === recircOutlet) throw new Error('TUYA_STRIP_DHW_OUTLET and TUYA_STRIP_RECIRC_OUTLET must differ');
+  if (awayOutlet !== undefined && (awayOutlet === dhwOutlet || awayOutlet === recircOutlet)) throw new Error('TUYA_STRIP_AWAY_OUTLET must differ from the other outlets');
+  if (awayOutlet !== undefined && env['RADIATOR_CONTROL'] !== 'on') throw new Error('TUYA_STRIP_AWAY_OUTLET needs RADIATOR_CONTROL=on');
   const recircW = Number(env['TUYA_STRIP_RECIRC_W'] || 7.5);
   // Below 1 W the pump would never count as running (RECIRC_ON_W).
   if (!(recircW >= 1 && recircW <= 200)) throw new Error('TUYA_STRIP_RECIRC_W: expected 1 to 200 W');
@@ -325,6 +328,7 @@ function stripConfig(env: NodeJS.ProcessEnv): StripConfig | undefined {
     timeoutMs: int(env, 'TUYA_STRIP_TIMEOUT_MS', 3000),
     ...optional('dhwOutlet', dhwOutlet),
     ...optional('recircOutlet', recircOutlet),
+    ...optional('awayOutlet', awayOutlet),
     recircW,
   };
 }
