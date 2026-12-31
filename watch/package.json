@@ -10,6 +10,6 @@
     "preview": "npx --yes @zeppos/zeus-cli@1.10.3 preview"
   },
   "dependencies": {
-    "@zeppos/zml": "0.0.50"
+    "@zeppos/zml": "0.0.43"
   }
 }
