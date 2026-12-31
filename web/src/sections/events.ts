@@ -3,7 +3,7 @@ import { duration, fmt } from '../lib/dom';
 import type { StoredEvent } from '../lib/types';
 import { ANOMALY_LABELS } from '../overview-view';
 import { describeRadiatorSettings } from '../radiator-routine-view';
-import { describeSettings, stopLabel } from '../recirc-view';
+import { describeSettings, startLabel, stopLabel } from '../recirc-view';
 
 /** One line for each kind of stored event (Eventi, Panoramica, Riscaldamento). */
 
@@ -41,7 +41,7 @@ export function describe(e: StoredEvent): string {
     case 'recirc_settings':
       return describeSettings(d);
     case 'recirc_auto':
-      return `Ricircolo dalla routine${length}, spento perché ${stopLabel(String(d['stop'] ?? ''))}`;
+      return `Ricircolo ${startLabel(String(d['start'] ?? ''))}${length}, spento perché ${stopLabel(String(d['stop'] ?? ''))}`;
     case 'radiator_settings':
       return describeRadiatorSettings(d);
     case 'recirc_skip':

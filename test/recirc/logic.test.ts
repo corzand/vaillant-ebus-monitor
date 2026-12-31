@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_RULES, inHours, RecircLogic } from '../../src/recirc/logic.ts';
+import { DEFAULT_RULES, inHours, RecircLogic, REQUEST_MAX_SEC, REQUEST_PAUSE_SEC } from '../../src/recirc/logic.ts';
 
 const T0 = 1_797_436_800;
 
@@ -135,5 +135,78 @@ describe('recirculation simulation', () => {
     assert.equal(s.real.length, 2);
     assert.deepEqual(s.runs, [{ start: T0, stop: T0 + 209, reason: 'rising', tempStart: 29.9 }]);
     assert.deepEqual(s.skipped, [{ ts: T0 + 3600, reason: 'warm', temp: 33 }]);
+  });
+});
+
+describe('hot water asked from the watch', () => {
+  const cold = (rules = DEFAULT_RULES) => {
+    const logic = new RecircLogic(rules);
+    logic.reading(T0 - 600, 20);
+    return logic;
+  };
+
+  it('is a run like the others: it stops when the pipe rises', () => {
+    const logic = cold();
+    assert.equal(logic.requestSkip(T0), null);
+    assert.deepEqual(logic.request(T0), { action: 'start', reason: 'watch', temp: 20 });
+    assert.equal(logic.reading(T0 + 100, 20.2), null);
+    assert.deepEqual(logic.reading(T0 + 110, 20.4), { action: 'stop', reason: 'rising', temp: 20.4, afterSec: 110 });
+  });
+
+  it('starts at any hour, someone is there', () => {
+    const night = Date.UTC(2026, 11, 18, 2, 0) / 1000;
+    const logic = new RecircLogic();
+    logic.reading(night - 60, 18);
+    assert.deepEqual(logic.motion(night), { action: 'skip', reason: 'hours', temp: 18 });
+    assert.equal(logic.request(night).action, 'start');
+  });
+
+  it('one run at a time, and none with the pipe already warm', () => {
+    const logic = cold();
+    logic.motion(T0);
+    assert.deepEqual(logic.request(T0 + 10), { action: 'skip', reason: 'running', temp: 20 });
+    const warm = new RecircLogic();
+    warm.reading(T0 - 60, DEFAULT_RULES.startBelow);
+    assert.deepEqual(warm.request(T0), { action: 'skip', reason: 'warm', temp: DEFAULT_RULES.startBelow });
+  });
+
+  it('never runs longer than 5 minutes nor within 10 of the last run, whatever the settings', () => {
+    assert.deepEqual([REQUEST_MAX_SEC, REQUEST_PAUSE_SEC], [300, 600]);
+    const loose = { ...DEFAULT_RULES, maxSec: 480, fallbackSec: 480, minPauseSec: 0 };
+    for (const logic of [cold(loose), new RecircLogic(loose)]) {
+      assert.equal(logic.request(T0).action, 'start');
+      assert.equal(logic.tick(T0 + 299), null);
+      assert.equal(logic.tick(T0 + 300)?.action, 'stop');
+      assert.equal(logic.requestWait(T0 + 301), 599);
+      assert.equal(logic.requestSkip(T0 + 899), 'pause');
+      assert.equal(logic.requestSkip(T0 + 900), null);
+    }
+    // Motion keeps its own rules.
+    const motion = cold(loose);
+    motion.motion(T0);
+    assert.equal(motion.tick(T0 + 300), null);
+    assert.equal(motion.tick(T0 + 480)?.action, 'stop');
+    assert.equal(motion.requestSkip(T0 + 500), 'pause', 'the pause counts from any run');
+  });
+
+  it('keeps to shorter rules, and to a longer pause', () => {
+    const logic = cold({ ...DEFAULT_RULES, maxSec: 200, minPauseSec: 1200 });
+    logic.request(T0);
+    assert.equal(logic.tick(T0 + 200)?.action, 'stop');
+    assert.equal(logic.requestSkip(T0 + 1300), 'pause');
+    assert.equal(logic.requestSkip(T0 + 1400), null);
+  });
+
+  it('waits after a run from before a restart, not after a start that failed', () => {
+    const logic = cold();
+    logic.ranUntil(T0 - 100);
+    logic.ranUntil(T0 - 5000);
+    assert.equal(logic.requestWait(T0), 500);
+    assert.equal(logic.motion(T0).action, 'start', 'motion does as before');
+    const failed = cold();
+    failed.request(T0);
+    failed.notStarted(T0);
+    assert.equal(failed.requestSkip(T0 + 5), null);
+    assert.equal(failed.motion(T0 + 5).action, 'skip');
   });
 });

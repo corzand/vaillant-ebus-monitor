@@ -1,11 +1,11 @@
 import type { UnixSeconds } from '../analytics/types.ts';
 import type { Logger } from '../log.ts';
 import type { Notifier } from '../notify/notifier.ts';
-import { RecircLogic, type Decision, type StartReason } from '../recirc/logic.ts';
+import { RecircLogic, type Decision, type RequestSkip, type StartReason } from '../recirc/logic.ts';
 import { loadSettings, rulesOf, saveSettings, type RecircSettings } from '../recirc/settings.ts';
 import { pipeTemps } from '../recirc/store.ts';
 import type { Db } from '../store/db.ts';
-import { insertEvent } from '../store/queries.ts';
+import { insertEvent, listEvents } from '../store/queries.ts';
 import type { PlugReader } from '../tuya/reader.ts';
 import { RECIRC_ON_W } from '../tuya/summary.ts';
 
@@ -16,6 +16,7 @@ import { RECIRC_ON_W } from '../tuya/summary.ts';
  * outlet on the power strip TUYA_STRIP_*.
  * It does nothing while the routine is off in the dashboard (the default); RECIRC_CONTROL=on in the
  * environment makes it available at all.
+ * A run can also be asked from the watch (approved on 31 December 2026): the same pump, the same stops.
  */
 
 const SWITCH_TRIES = 3;
@@ -27,6 +28,15 @@ const STUCK_MAIL_SEC = 120;
 const SKIP_EVENT_SEC = 30 * 60;
 /** Without motion events from the bridge for this long, the user is told (the pump would never start). */
 const MOTION_SILENT_SEC = 30 * 60;
+/** A reading of the plug this recent says whether the pump is on without us. */
+const READING_FRESH_SEC = 150;
+/** Runs this long ago can still hold a request back (the longest pause is within an hour). */
+const PAST_RUNS_SEC = 2 * 3600;
+
+/** Why a run asked from the watch does not start: `off`, the routine is off in the dashboard. */
+export type RequestBlock = RequestSkip | 'off' | 'stuck';
+/** `failed`: the plug did not answer. */
+export type RequestResult = RequestBlock | 'started' | 'failed';
 
 export interface RecircControllerDeps {
   db: Db;
@@ -68,6 +78,8 @@ export class RecircController {
   private busy: Promise<void> = Promise.resolve();
   /** The first reading of the plug since the app started has been checked. */
   private checkedAtStart = false;
+  /** A start the plug did not confirm: the pump may be on all the same, the next reading tells. */
+  private unsureSince: UnixSeconds | null = null;
 
   constructor(deps: RecircControllerDeps) {
     this.d = deps;
@@ -79,8 +91,8 @@ export class RecircController {
     const now = (deps.now ?? (() => Math.floor(Date.now() / 1000)))();
     const last = pipeTemps(deps.db, now - this.settings.probeStaleSec, now + 1).at(-1);
     if (last) this.logic.reading(last.ts, last.temp);
+    for (const e of listEvents(deps.db, now - PAST_RUNS_SEC, now + 1, ['recirc_auto'])) this.logic.ranUntil(e.tsEnd ?? e.ts);
   }
-
 
   /** At shutdown: a run of ours is ended, so that the pump never stays on without us. */
   async shutdown(now: UnixSeconds): Promise<void> {
@@ -107,6 +119,37 @@ export class RecircController {
     return this.serial(() => this.act(now, this.logic.motion(now)));
   }
 
+  /** Whether a run could be asked now: why not (null: it could), and how long the pause still lasts. */
+  requestState(now: UnixSeconds): { block: RequestBlock | null; waitSec: number } {
+    return { block: this.requestBlock(now), waitSec: this.logic.requestWait(now) };
+  }
+
+  /** Hot water asked by a person, from the watch: one run, ended as those of motion. */
+  async request(now: UnixSeconds): Promise<RequestResult> {
+    let result: RequestResult = 'failed';
+    await this.serial(async () => {
+      const block = this.requestBlock(now);
+      if (block) {
+        result = block;
+        return;
+      }
+      await this.act(now, this.logic.request(now));
+      if (this.run) result = 'started';
+    });
+    this.d.log('info', 'hot water asked from the watch', { result });
+    return result;
+  }
+
+  private requestBlock(now: UnixSeconds): RequestBlock | null {
+    if (!this.settings.enabled) return 'off';
+    if (this.stuckSince !== null) return 'stuck';
+    const skip = this.logic.requestSkip(now);
+    if (skip) return skip;
+    // On without us: switched on by hand.
+    const { lastReading, lastReadingTs } = this.d.reader.status();
+    return lastReading && lastReadingTs !== null && now - lastReadingTs <= READING_FRESH_SEC && lastReading.powerW >= RECIRC_ON_W ? 'running' : null;
+  }
+
   /** Every reading of the probe goes to the logic, also with the routine off: it must know the pipe when turned on. */
   reading(now: UnixSeconds, temp: number): Promise<void> {
     const decision = this.logic.reading(now, temp);
@@ -125,7 +168,18 @@ export class RecircController {
         // A pump left on when the app stopped (its run was lost) is switched off at the first reading;
         // not one of ours, started before the plug's first reading came.
         this.checkedAtStart = true;
-        if (this.settings.enabled && !this.run && power.lastReading.powerW >= RECIRC_ON_W) await this.switchOff(now, 'avvio dell\'app');
+        if (this.settings.enabled && !this.run && power.lastReading.powerW >= RECIRC_ON_W) {
+          this.logic.ranUntil(now);
+          await this.switchOff(now, 'avvio dell\'app');
+        }
+      }
+      if (this.unsureSince !== null && power.lastReading && power.lastReadingTs !== null && power.lastReadingTs > this.unsureSince + 30) {
+        // The command had gone through without an answer: nobody else would switch this pump off.
+        this.unsureSince = null;
+        if (this.settings.enabled && !this.run && power.lastReading.powerW >= RECIRC_ON_W) {
+          this.logic.ranUntil(now);
+          await this.switchOff(now, 'avvio senza risposta');
+        }
       }
       await this.act(now, this.logic.tick(now));
       if (this.run && power.lastReadingTs !== null && power.lastReadingTs > this.run.start + 30 && (power.lastReading?.powerW ?? 0) < RECIRC_ON_W) {
@@ -169,6 +223,7 @@ export class RecircController {
       this.run = { start: now, reason, tempStart: temp };
       // The pump is ours from here: nothing left on to find at the first reading.
       this.checkedAtStart = true;
+      this.unsureSince = null;
       this.d.log('info', 'recirculation pump on', { reason, temp });
       if (reason === 'no_probe' && !this.noProbeMailed) {
         this.noProbeMailed = true;
@@ -180,7 +235,8 @@ export class RecircController {
     } else {
       // Not switched on: the logic forgets the run; motion tries again after the pause, so that a plug
       // that does not answer is not asked at every motion.
-      this.logic.stoppedElsewhere(now);
+      this.logic.notStarted(now);
+      this.unsureSince = now;
       this.d.log('warn', 'recirculation pump not switched on', {});
     }
   }
