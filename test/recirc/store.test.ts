@@ -36,14 +36,13 @@ describe('Hue motion', () => {
     { id: 'd1', type: 'device', metadata: { name: 'Hue motion sensor 1' }, services: [{ rid: 'm1', rtype: 'motion' }, { rid: 't1', rtype: 'temperature' }] },
     { id: 'd2', type: 'device', metadata: { name: 'Lampada' }, services: [{ rid: 'l1', rtype: 'light' }] },
   ];
-  const motionList = [{ id: 'm1', type: 'motion', owner: { rid: 'd1' } }];
 
   it('finds the motion service by the sensor name, or the only one', () => {
-    assert.equal(motionServiceId(devices, motionList, 'Hue motion sensor 1'), 'm1');
-    assert.equal(motionServiceId(devices, motionList), 'm1');
-    assert.throws(() => motionServiceId(devices, motionList, 'Bagno'), /no device named/);
-    assert.throws(() => motionServiceId(devices, motionList, 'Lampada'), /no motion sensor/);
-    assert.throws(() => motionServiceId(devices, [...motionList, { id: 'm2', type: 'motion' }]), /HUE_MOTION_SENSOR/);
+    assert.equal(motionServiceId(devices, 'Hue motion sensor 1'), 'm1');
+    assert.equal(motionServiceId(devices), 'm1');
+    assert.throws(() => motionServiceId(devices, 'Bagno'), /no device named/);
+    assert.throws(() => motionServiceId(devices, 'Lampada'), /no motion sensor/);
+    assert.throws(() => motionServiceId([...devices, { id: 'd3', type: 'device', services: [{ rid: 'm2', rtype: 'motion' }] }]), /HUE_MOTION_SENSOR/);
   });
 
   it('sees motion only when the sensor reports it, in both API shapes', () => {

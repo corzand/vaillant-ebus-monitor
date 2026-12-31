@@ -24,6 +24,7 @@ import type { Db } from '../store/db.ts';
 import { insertEvent, latestRow, listDailyReports, listEvents, seriesHourly, seriesRaw, type Series } from '../store/queries.ts';
 import type { Store } from '../store/store.ts';
 import { accessToken } from './access-jwt.ts';
+import { bathTemps, type HueTemperature } from '../hue/temperature.ts';
 import type { RecircInputs } from '../recirc/inputs.ts';
 import type { RecircController } from '../control/recirc.ts';
 import { DEFAULT_SETTINGS, LIMITS, rulesOf, validateSettings } from '../recirc/settings.ts';
@@ -57,6 +58,8 @@ export interface WebDeps {
   tariff?: TariffProvider;
   /** Plugs of the water heater, of its recirculation pump and of the electric radiator; each unset = not configured. */
   plugs?: { dhw?: PlugReader; recirc?: PlugReader; radiator?: PlugReader };
+  /** The bathroom's temperature, shown with the electric radiator; unset = not read. */
+  bathTemp?: HueTemperature;
   /** Pipe probe and bathroom motion for the recirculation; unset = not read. */
   recirc?: RecircInputs;
   /** The recirculation routine (RECIRC_CONTROL=on); unset = not available. */
@@ -226,6 +229,8 @@ export function createWebServer(deps: WebDeps): Server {
         summary: summarizeRadiator(rows, from, end),
         series: powerSeries(rows, to - from),
         days: to - from > RAW_SERIES_MAX_SEC ? radiatorDays(rows, dayStarts(from, end), from, end) : null,
+        // The bathroom's temperature, up to two days, like the pipe probe.
+        room: deps.bathTemp ? { status: deps.bathTemp.status(), readings: to - from > RAW_SERIES_MAX_SEC ? null : bathTemps(deps.db, from, to) } : null,
       };
     },
     // The recirculation routine: its settings and state, for the dashboard.

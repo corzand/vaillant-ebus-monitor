@@ -23,6 +23,7 @@ import { switchPlug } from './tuya/plug.ts';
 import { DHW_DEVICE, PlugReader, RADIATOR_DEVICE, RECIRC_DEVICE } from './tuya/reader.ts';
 import { RecircAlert } from './tuya/recirc-alert.ts';
 import { PowerStrip } from './tuya/strip.ts';
+import { HueTemperature } from './hue/temperature.ts';
 import { RecircInputs } from './recirc/inputs.ts';
 import { OutletGuard } from './control/outlet-guard.ts';
 import { RecircController } from './control/recirc.ts';
@@ -57,6 +58,7 @@ const solar = config.solarEdge
 const charging = solar && config.charging ? new ChargingTagger(db, config.charging, config.solarEdge?.gridCorrection) : undefined;
 const tariff = config.tariff ? new TariffSource(db, config.tariff, { resident: config.resident, arera: Boolean(config.regulatedFromArera) }) : undefined;
 const recircInputs = config.recirc ? new RecircInputs(db, config.recirc, log) : undefined;
+const bathTemp = config.hue ? new HueTemperature(db, config.hue, log) : undefined;
 const strip = config.strip ? new PowerStrip(config.strip) : undefined;
 const pumpOnStrip = strip?.meter('recirc');
 const dhwMeter = strip?.meter('dhw') ?? config.plugs.dhw;
@@ -100,6 +102,7 @@ const jobs = new Jobs({
   ...(charging ? { charging } : {}),
   ...(tariff ? { tariff } : {}),
   plugs: Object.values(plugs),
+  ...(bathTemp ? { bathTemp } : {}),
   ...(plugs.recirc ? { recircAlert: new RecircAlert(db, notifier, log) } : {}),
   ...(config.dhwOutletGuard && strip && plugs.dhw ? { outletGuard: new OutletGuard({ db, reader: plugs.dhw, strip, notifier, log }) } : {}),
   ...(config.clockSync.enabled
@@ -152,6 +155,7 @@ const server = createWebServer({
   ...(config.charging ? { cars: config.charging.cars.map((c) => c.name) } : {}),
   ...(tariff ? { tariff } : {}),
   plugs,
+  ...(bathTemp ? { bathTemp } : {}),
   ...(recircInputs ? { recirc: recircInputs } : {}),
   ...(recircControl ? { recircControl } : {}),
 });
@@ -177,6 +181,7 @@ server.listen(config.httpPort, () =>
     offersScan: config.offers && config.tariff && solar ? 'friday 07:30' : 'off',
     plugs: Object.keys(plugs).join('+') || 'none',
     dhwOutletGuard: config.dhwOutletGuard,
+    bathTemp: config.hue ? 'hue' : 'off',
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),

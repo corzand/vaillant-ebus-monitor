@@ -15,6 +15,7 @@ import { GLANCE_SEC, RECIRC_DEVICE, runPlugRetention, type PlugReader } from '..
 import { RECIRC_ON_W } from '../tuya/summary.ts';
 import type { RecircAlert } from '../tuya/recirc-alert.ts';
 import type { OutletGuard } from '../control/outlet-guard.ts';
+import { runBathRetention, type HueTemperature } from '../hue/temperature.ts';
 import { runRecircRetention } from '../recirc/store.ts';
 import { buildDailyReport } from '../report/build.ts';
 import { anomalyLabel, formatDailyReport } from '../report/format.ts';
@@ -56,6 +57,8 @@ export interface JobDeps {
   charging?: ChargingTagger;
   /** The plugs with settings (water heater, recirculation pump, electric radiator). */
   plugs?: readonly PlugReader[];
+  /** The bathroom's temperature: present only with the HUE_* settings. */
+  bathTemp?: HueTemperature;
   /** Email when the recirculation pump stays on too long: present only with its plug or outlet. */
   recircAlert?: RecircAlert;
   /** Present only when DHW_OUTLET_GUARD=on. */
@@ -87,6 +90,7 @@ export class Jobs {
       // Every hour, but SolarSync updates only every SOLAREDGE_INTERVAL_MIN (credits are limited).
       hourlyAt(37, () => void this.solar()),
       everyMinutes(1, 0, () => void this.plugs()),
+      everyMinutes(1, 0, () => void this.bathTemp()),
       // The recirculation pump runs a few minutes: its start and stop are wanted to the second, not to the minute.
       everySeconds(GLANCE_SEC, () => void this.recircGlance()),
       // New offers mostly start on Tuesday, Thursday or Friday at midnight; the portal's file of the day is out at 01:00.
@@ -178,7 +182,8 @@ export class Jobs {
     const deleted =
       runRetention(this.d.db, now, this.d.config.rawRetentionDays) +
       runPlugRetention(this.d.db, now, this.d.config.rawRetentionDays) +
-      runRecircRetention(this.d.db, now, this.d.config.rawRetentionDays);
+      runRecircRetention(this.d.db, now, this.d.config.rawRetentionDays) +
+      runBathRetention(this.d.db, now, this.d.config.rawRetentionDays);
     if (deleted > 0) this.d.log('info', 'old minute readings deleted', { deleted });
   }
 
@@ -236,6 +241,12 @@ export class Jobs {
         this.d.log('error', `${name} failed`, { error: (err as Error).message });
       }
     }
+  }
+
+  /** The bathroom's temperature from the Hue sensor (only with HUE_* settings). */
+  async bathTemp(): Promise<void> {
+    const now = this.now();
+    if (this.d.bathTemp && now !== null) await this.d.bathTemp.tick(now);
   }
 
   async recircGlance(): Promise<void> {

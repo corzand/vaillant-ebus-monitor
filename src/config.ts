@@ -11,6 +11,7 @@ import type { PlugConfig } from './tuya/plug.ts';
 import type { Outlet } from './tuya/protocol35.ts';
 import type { StripConfig } from './tuya/strip.ts';
 import type { ShellyConfig } from './shelly/meter.ts';
+import type { HueConfig } from './hue/bridge.ts';
 import type { RecircInputsConfig } from './recirc/inputs.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
 
@@ -77,6 +78,11 @@ export interface Config {
    * HUE_MOTION_SENSOR). Unset without RECIRC_PROBE_TOPIC.
    */
   recirc: RecircInputsConfig | undefined;
+  /**
+   * The Hue bridge with the bathroom's sensor (HUE_BRIDGE, HUE_KEY, HUE_MOTION_SENSOR), read only: its
+   * temperature is read whenever it is set, motion only for the recirculation.
+   */
+  hue: HueConfig | undefined;
   /**
    * RECIRC_CONTROL=on: the recirculation routine may switch the pump's plug (src/control/recirc.ts),
    * when it is also turned on in the dashboard. Needs RECIRC_PROBE_TOPIC and TUYA_RECIRC_*, or the
@@ -152,6 +158,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     strip: stripConfig(env),
     dhwOutletGuard: dhwOutletGuard(env),
     recirc: recircConfig(env),
+    hue: hueConfig(env),
     recircControl: recircControl(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
@@ -353,15 +360,18 @@ function recircControl(env: NodeJS.ProcessEnv): boolean {
 function recircConfig(env: NodeJS.ProcessEnv): RecircInputsConfig | undefined {
   const probeTopic = env['RECIRC_PROBE_TOPIC'];
   if (!probeTopic) return undefined;
-  const host = env['HUE_BRIDGE'];
+  return { mqttUrl: env['MQTT_URL'] || 'mqtt://mosquitto:1883', probeTopic, ...optional('hue', hueConfig(env)) };
+}
+
+function hueConfig(env: NodeJS.ProcessEnv): HueConfig | undefined {
+  const bridge = env['HUE_BRIDGE'];
   const key = env['HUE_KEY'];
-  if (Boolean(host) !== Boolean(key)) throw new Error('HUE_BRIDGE and HUE_KEY go together');
+  if (Boolean(bridge) !== Boolean(key)) throw new Error('HUE_BRIDGE and HUE_KEY go together');
+  if (!bridge || !key) return undefined;
   const sensor = env['HUE_MOTION_SENSOR'];
-  return {
-    mqttUrl: env['MQTT_URL'] || 'mqtt://mosquitto:1883',
-    probeTopic,
-    ...(host && key ? { hue: { host, key, ...(sensor ? { sensor } : {}) } } : {}),
-  };
+  // http://<host>:<port> is for the fake bridge of the tests and `npm run dev`.
+  const plain = /^http:\/\/([A-Za-z0-9.-]+):(\d+)$/.exec(bridge);
+  return { host: plain ? plain[1]! : bridge, key, ...(sensor ? { sensor } : {}), ...(plain ? { httpPort: Number(plain[2]) } : {}) };
 }
 
 function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {

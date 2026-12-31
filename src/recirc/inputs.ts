@@ -1,5 +1,6 @@
 import type { UnixSeconds } from '../analytics/types.ts';
-import { HueMotion, type HueConfig } from '../hue/motion.ts';
+import type { HueConfig } from '../hue/bridge.ts';
+import { HueMotion } from '../hue/motion.ts';
 import type { Logger } from '../log.ts';
 import { MqttSubscriber } from '../mqtt/subscriber.ts';
 import type { Db } from '../store/db.ts';

@@ -7,7 +7,8 @@
  *   and no token the app never calls SolarEdge, it only shows that the link is not authorized.
  * - fake water-heater and recirculation-pump plugs (Tuya protocol) on ports 8098 and 8097, with 7 days
  *   of minute readings; the pump is stuck on for 40 minutes once, to show the alert;
- * - a fake Shelly with the electric radiator on port 8096, with the same 7 days.
+ * - a fake Shelly with the electric radiator on port 8096, with the same 7 days;
+ * - a fake Hue bridge with the bathroom's sensor on port 8095, with the same 7 days of temperatures.
  * Delete ./data/dev.db to regenerate the history.
  */
 import { existsSync, mkdirSync } from 'node:fs';
@@ -23,7 +24,9 @@ import { buildDailyReport } from '../src/report/build.ts';
 import { storeWeather } from '../src/weather/open-meteo.ts';
 import { storeQuarters } from '../src/solaredge/sync.ts';
 import { DHW_DEVICE, RADIATOR_DEVICE, RECIRC_DEVICE, storePlugReading } from '../src/tuya/reader.ts';
+import { storeBathTemp } from '../src/hue/temperature.ts';
 import { storeMotion, storePipeTemp } from '../src/recirc/store.ts';
+import { FakeHue } from '../test/support/fake-hue.ts';
 import { FakeShelly } from '../test/support/fake-shelly.ts';
 import { FakeTuyaPlug } from '../test/support/fake-tuya.ts';
 import { openDb, transaction } from '../src/store/db.ts';
@@ -56,6 +59,7 @@ for (const [name, value] of Object.entries(DEV_TARIFF)) process.env[name] ??= va
 const FAKE_PLUG_PORT = 8098;
 const FAKE_PUMP_PORT = 8097;
 const FAKE_SHELLY_PORT = 8096;
+const FAKE_HUE_PORT = 8095;
 const fakePlug = new FakeTuyaPlug();
 const fakePump = new FakeTuyaPlug('fedcba9876543210', 'bf00000000000000000def');
 process.env['TUYA_DHW_HOST'] ??= '127.0.0.1';
@@ -69,6 +73,9 @@ process.env['TUYA_RECIRC_KEY'] ??= fakePump.key.toString();
 const fakeShelly = new FakeShelly();
 process.env['SHELLY_RADIATOR_HOST'] ??= '127.0.0.1';
 process.env['SHELLY_RADIATOR_PORT'] ??= String(FAKE_SHELLY_PORT);
+const fakeHue = new FakeHue();
+process.env['HUE_BRIDGE'] ??= `http://127.0.0.1:${FAKE_HUE_PORT}`;
+process.env['HUE_KEY'] ??= fakeHue.key;
 const dbPath = process.env['DB_PATH'];
 
 const now = Math.floor(Date.now() / 1000);
@@ -184,6 +191,23 @@ const radiatorOn = (ts: number): boolean => {
 };
 const radiatorW = (ts: number): number => (!radiatorOn(ts) ? 0 : Math.floor(ts / 60) % 40 < 17 ? 500 : 1.8);
 
+/** Simulated bathroom: 19.4 °C, towards 21.8 °C while the radiator is on, back in a few hours after it. */
+function bathTempAt(ts: number): number {
+  let temp = 19.4;
+  // Half a day before `ts` is enough to forget the start.
+  for (let t = ts - 43_200; t < ts; t += 300) temp += ((radiatorOn(t) ? 21.8 : 19.4) - temp) * (radiatorOn(t) ? 0.08 : 0.03);
+  return Math.round(temp * 10) / 10;
+}
+
+function seedBathTemp(): void {
+  const db = openDb(dbPath);
+  if (db.prepare('SELECT 1 FROM bath_temp LIMIT 1').get()) return db.close();
+  transaction(db, () => {
+    for (let t = Math.floor(origin / 300) * 300; t < now; t += 300) storeBathTemp(db, t, bathTempAt(t));
+  });
+  db.close();
+}
+
 function seedRadiator(): void {
   const db = openDb(dbPath);
   if (db.prepare('SELECT 1 FROM plug WHERE device = ? LIMIT 1').get(RADIATOR_DEVICE)) return db.close();
@@ -244,6 +268,8 @@ async function startFakePlug(): Promise<void> {
     const pump = pumpW(t);
     fakeShelly.on = radiatorOn(t);
     fakeShelly.powerW = radiatorW(t);
+    fakeHue.temp = bathTempAt(t);
+    fakeHue.changed = new Date(t * 1000).toISOString();
     fakePump.dps = { '18': Math.round((pump / 235) * 1000), '19': Math.round(pump * 10), '20': 2350 };
   };
   update();
@@ -251,6 +277,8 @@ async function startFakePlug(): Promise<void> {
   await fakePlug.start(FAKE_PLUG_PORT);
   await fakePump.start(FAKE_PUMP_PORT);
   await fakeShelly.start(FAKE_SHELLY_PORT);
+  await fakeHue.start(FAKE_HUE_PORT);
+  console.log(`Fake Hue bridge on 127.0.0.1:${FAKE_HUE_PORT}`);
   console.log(`Fake plugs on 127.0.0.1:${FAKE_PLUG_PORT} (water heater), :${FAKE_PUMP_PORT} (recirculation) and :${FAKE_SHELLY_PORT} (Shelly, electric radiator)`);
 }
 
@@ -277,6 +305,7 @@ if (!existsSync(dbPath)) seedHistory();
 seedSolar();
 seedWaterHeater();
 seedRadiator();
+seedBathTemp();
 seedRecircProbe();
 await startFakePlug();
 await startFakeEbusd();

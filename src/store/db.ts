@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS plug (
 -- the motion seen in the bathroom (the start of each detection).
 CREATE TABLE IF NOT EXISTS pipe_temp (ts INTEGER PRIMARY KEY, temp REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS motion (ts INTEGER PRIMARY KEY);
+-- The bathroom's temperature from the same Hue sensor (°C, each change; src/hue/temperature.ts).
+CREATE TABLE IF NOT EXISTS bath_temp (ts INTEGER PRIMARY KEY, temp REAL NOT NULL);
 `;
 // hour_totals (sums of each hour for the period totals) is created and versioned by src/report/period.ts.
 
