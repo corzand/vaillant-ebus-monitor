@@ -146,7 +146,7 @@
             label="Pompa"
             value={s.running ? `accesa da ${mmss(s.running.sec)}` : 'spenta dalla routine'}
             sub={s.running
-              ? s.running.reason === 'no_probe'
+              ? s.running.tempStart === null
                 ? 'a tempo: la sonda non risponde'
                 : `partita con il tubo a ${fmt(s.running.tempStart, 1)} °C`
               : undefined}

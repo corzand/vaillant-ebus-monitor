@@ -9,13 +9,18 @@
 /** @typedef {{ x: number, y: number, w: number, h: number }} Box */
 /** @typedef {Box & { kind: 'text', text: string, size: number, color: number }} TextItem */
 /** @typedef {Box & { kind: 'card', radius: number, color: number }} CardItem */
-/** @typedef {Box & { kind: 'button', text: string, size: number, radius: number }} ButtonItem */
+/** @typedef {'refresh' | 'ask' | 'confirm' | 'cancel'} Press What a button does (page/index.js). */
+/** @typedef {Box & { kind: 'button', press: Press, text: string, size: number, radius: number, color: number, pressed: number }} ButtonItem */
 /** @typedef {Box & { kind: 'end' }} EndItem An empty line that keeps the last item off the edge. */
 /** @typedef {TextItem | CardItem | ButtonItem | EndItem} Item */
 /** @typedef {import('./link.js').Row} Row */
-/** @typedef {{ at?: string | undefined, rows?: Row[] | undefined, message?: string | undefined, busy: boolean }} View */
+/** @typedef {import('./link.js').Action} Action */
+/**
+ * `message` with its `tone` (default: a warning); `asking`: the confirmation of `action`, alone on the screen.
+ * @typedef {{ at?: string | undefined, rows?: Row[] | undefined, action?: Action | undefined, message?: string | undefined, tone?: string | undefined, asking?: boolean, busy: boolean }} View
+ */
 
-export const COLORS = { background: 0x000000, card: 0x1b242c, soft: 0xb4c2cc, strong: 0xf2f6fa, button: 0x26425a, pressed: 0x3a5f80 }
+export const COLORS = { background: 0x000000, card: 0x1b242c, soft: 0xb4c2cc, strong: 0xf2f6fa, button: 0x26425a, pressed: 0x3a5f80, command: 0x1f6b4f, commandPressed: 0x2c9069 }
 /** @type {Record<string, number>} */
 const TONES = { on: 0x7ae4bb, off: COLORS.strong, warn: 0xffc857, bad: 0xff8f85 }
 
@@ -36,6 +41,27 @@ export function layout(screen, view, measure) {
   const centred = (w) => ({ x: Math.round((width - w) / 2), w })
 
   const side = centred(Math.round(width * (round ? 0.8 : 0.92)))
+  /** @param {Press} press @param {string} text @param {number} y @param {number} share @param {boolean} [command] @returns {ButtonItem} */
+  const button = (press, text, y, share, command) => {
+    const h = px(76)
+    const colors = command ? { color: COLORS.command, pressed: COLORS.commandPressed } : { color: COLORS.button, pressed: COLORS.pressed }
+    return { kind: 'button', press, ...centred(Math.round(width * share)), y, h, text, size: px(28), radius: Math.round(h / 2), ...colors }
+  }
+
+  if (view.asking && view.action) {
+    // Nothing else on the screen, and the button that sends lower than the one that opened it: a
+    // double touch does not get through.
+    const size = px(32)
+    const box = centred(Math.round(width * 0.7))
+    const h = measure(view.action.confirm, size, box.w)
+    const first = Math.round(height * 0.5)
+    return [
+      { kind: 'text', ...box, y: Math.round(first - px(28) - h), h, text: view.action.confirm, size, color: COLORS.strong },
+      button('confirm', 'Accendi', first, 0.56, true),
+      button('cancel', 'Annulla', first + px(76) + px(14), 0.56),
+    ]
+  }
+
   const pad = px(14)
   const inner = { x: side.x + pad, w: side.w - 2 * pad }
 
@@ -49,8 +75,23 @@ export function layout(screen, view, measure) {
     const box = view.rows ? centred(Math.round(width * 0.66)) : inner
     const h = Math.max(px(34), measure(view.message, size, box.w))
     if (!view.rows) y = Math.max(y, Math.round(height * 0.42 - h / 2))
-    items.push({ kind: 'text', ...box, y, h, text: view.message, size, color: view.rows ? TONES['warn'] ?? COLORS.soft : COLORS.strong })
+    items.push({ kind: 'text', ...box, y, h, text: view.message, size, color: view.rows ? TONES[view.tone ?? 'warn'] ?? COLORS.soft : COLORS.strong })
     y += h + px(14)
+  }
+
+  if (view.rows && view.action) {
+    const { label, off } = view.action
+    if (!off) {
+      items.push(button('ask', label, y, 0.72, true))
+      y += px(76) + px(14)
+    } else if (!view.message) {
+      // Why not now, in place of the button; after a command its outcome already says it.
+      const size = px(24)
+      const box = centred(Math.round(width * 0.66))
+      const h = Math.max(px(32), measure(off, size, box.w))
+      items.push({ kind: 'text', ...box, y, h, text: off, size, color: COLORS.soft })
+      y += h + px(14)
+    }
   }
 
   for (const row of view.rows ?? []) {
@@ -73,9 +114,8 @@ export function layout(screen, view, measure) {
   }
 
   y += px(8)
-  const button = px(76)
-  items.push({ kind: 'button', ...centred(Math.round(width * 0.56)), y, h: button, text: view.busy ? 'Leggo…' : 'Aggiorna', size: px(28), radius: Math.round(button / 2) })
-  y += button
+  items.push(button('refresh', view.busy ? 'Attendi…' : 'Aggiorna', y, 0.56))
+  y += px(76)
   items.push({ kind: 'end', x: 0, y, w: width, h: Math.round(height * (round ? 0.14 : 0.05)) })
   return items
 }

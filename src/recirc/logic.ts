@@ -48,6 +48,13 @@ export const DEFAULT_RULES: RecircRules = {
   toMin: 23 * 60,
 };
 
+/**
+ * Limits of a run asked by a person (the watch), as approved by the user on 31 December 2026: the
+ * routine's own rules apply too, but settings from the dashboard cannot stretch these.
+ */
+export const REQUEST_MAX_SEC = 300;
+export const REQUEST_PAUSE_SEC = 600;
+
 /** Whether `ts` falls in the hours from `fromMin` to `toMin` (local time; equal: all day). */
 export function inHours(ts: UnixSeconds, fromMin: number, toMin: number): boolean {
   if (fromMin === toMin) return true;
@@ -55,9 +62,12 @@ export function inHours(ts: UnixSeconds, fromMin: number, toMin: number): boolea
   return fromMin < toMin ? minute >= fromMin && minute < toMin : minute >= fromMin || minute < toMin;
 }
 
-export type StartReason = 'cold' | 'no_probe';
+/** `watch`: asked by a person, from the watch; the others: motion. */
+export type StartReason = 'cold' | 'no_probe' | 'watch';
 export type StopReason = 'rising' | 'max';
 export type SkipReason = 'warm' | 'pause' | 'running' | 'hours';
+/** Why a run asked by a person does not start: the hours do not count, someone is there. */
+export type RequestSkip = Exclude<SkipReason, 'hours'>;
 
 export type Decision =
   | { action: 'start'; reason: StartReason; temp: number | null }
@@ -69,12 +79,16 @@ interface Run {
   prev: number | null;
   ups: number;
   withProbe: boolean;
+  /** Never longer than this, whatever the rules. */
+  capSec: number;
 }
 
 export class RecircLogic {
   private current: RecircRules;
   private run: Run | null = null;
   private lastStop = -Infinity;
+  /** End of the last run that really was, also before a restart of the app: a request waits for it. */
+  private lastRunEnd = -Infinity;
   private probe: { ts: UnixSeconds; temp: number } | null = null;
 
   constructor(rules: RecircRules = DEFAULT_RULES) {
@@ -106,8 +120,30 @@ export class RecircLogic {
     if (!inHours(now, this.rules.fromMin, this.rules.toMin)) return { action: 'skip', reason: 'hours', temp };
     if (now - this.lastStop < this.rules.minPauseSec) return { action: 'skip', reason: 'pause', temp };
     if (temp !== null && temp >= this.rules.startBelow) return { action: 'skip', reason: 'warm', temp };
-    this.run = { start: now, prev: temp, ups: 0, withProbe: temp !== null };
+    this.run = { start: now, prev: temp, ups: 0, withProbe: temp !== null, capSec: Infinity };
     return { action: 'start', reason: temp === null ? 'no_probe' : 'cold', temp };
+  }
+
+  /** Why a run asked now would not start; null: it would. */
+  requestSkip(now: UnixSeconds): RequestSkip | null {
+    if (this.run) return 'running';
+    if (this.requestWait(now) > 0) return 'pause';
+    const temp = this.pipeTemp(now);
+    return temp !== null && temp >= this.rules.startBelow ? 'warm' : null;
+  }
+
+  /** Seconds before a run can be asked again. */
+  requestWait(now: UnixSeconds): number {
+    return Math.max(0, this.lastRunEnd + Math.max(REQUEST_PAUSE_SEC, this.rules.minPauseSec) - now);
+  }
+
+  /** A person asks for hot water: the same run as with motion, at any hour, within limits of its own. */
+  request(now: UnixSeconds): Decision {
+    const temp = this.pipeTemp(now);
+    const reason = this.requestSkip(now);
+    if (reason) return { action: 'skip', reason, temp };
+    this.run = { start: now, prev: temp, ups: 0, withProbe: temp !== null, capSec: REQUEST_MAX_SEC };
+    return { action: 'start', reason: 'watch', temp };
   }
 
   /** A reading of the probe (only changes matter: a repeated value is ignored). */
@@ -132,7 +168,7 @@ export class RecircLogic {
   tick(now: UnixSeconds): Decision | null {
     const run = this.run;
     if (!run) return null;
-    const limit = run.withProbe ? this.rules.maxSec : this.rules.fallbackSec;
+    const limit = Math.min(run.withProbe ? this.rules.maxSec : this.rules.fallbackSec, run.capSec);
     return now - run.start >= limit ? this.finish(now, 'max', this.pipeTemp(now)) : null;
   }
 
@@ -141,12 +177,25 @@ export class RecircLogic {
     if (!this.run) return;
     this.run = null;
     this.lastStop = now;
+    this.lastRunEnd = now;
+  }
+
+  /** The pump did not switch on: no run, but motion waits for the pause before trying again. */
+  notStarted(now: UnixSeconds): void {
+    this.run = null;
+    this.lastStop = now;
+  }
+
+  /** A run that ended without this logic: before a restart of the app, or left on by it. */
+  ranUntil(ts: UnixSeconds): void {
+    this.lastRunEnd = Math.max(this.lastRunEnd, ts);
   }
 
   private finish(now: UnixSeconds, reason: StopReason, temp: number | null): Decision {
     const afterSec = now - this.run!.start;
     this.run = null;
     this.lastStop = now;
+    this.lastRunEnd = now;
     return { action: 'stop', reason, temp, afterSec };
   }
 }

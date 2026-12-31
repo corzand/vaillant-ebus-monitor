@@ -137,6 +137,9 @@ export function fromHours(h: HoursForm): { fromMin: number | null; toMin: number
 /** The hours in words. */
 export const hoursLabel = (fromMin: number, toMin: number) => (fromMin === toMin ? 'a tutte le ore' : `dalle ${clockOf(fromMin)} alle ${clockOf(toMin)}`);
 
+/** Who started a run (event recirc_auto, data.start): someone from the watch, or motion. */
+export const startLabel = (start: string) => (start === 'watch' ? 'chiesto dall’orologio' : 'dalla routine');
+
 /** Why a run of the routine ended (event recirc_auto, data.stop). */
 export function stopLabel(stop: string): string {
   switch (stop) {

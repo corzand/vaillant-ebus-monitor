@@ -2,10 +2,12 @@ import { compressorOn, type AnalysisColumn } from '../analytics/process-row.ts';
 import { HOME_TIME_ZONE } from '../analytics/time.ts';
 import type { UnixSeconds } from '../analytics/types.ts';
 import { RADIATOR_ON_W } from '../tuya/summary.ts';
+import type { RequestBlock, RequestResult } from '../control/recirc.ts';
 import type { OverviewAnswer, Problem } from './overview.ts';
 
 /**
- * `GET /api/watch`: the home on the wrist, for the Zepp OS app in `watch/`. Read only.
+ * `/api/watch`: the home on the wrist, for the Zepp OS app in `watch/`. GET reads; POST gives the only
+ * command the watch has, hot water now, and answers with the home after it.
  *
  * The rows arrive ready to draw: the watch app only paints them, so what it shows changes with a
  * deploy, without installing it again. Short texts: they cross Bluetooth and fit a round screen.
@@ -21,18 +23,34 @@ export interface WatchRow {
   tone: WatchTone;
 }
 
+/** The command on offer, with its words. */
+export interface WatchAction {
+  label: string;
+  /** Asked on the screen before sending it. */
+  confirm: string;
+  /** Why it cannot be given now, shown in place of the button; absent: it can. */
+  off?: string;
+}
+
 export interface WatchAnswer {
   /** Version of this format; the app refuses one it does not know. */
   v: 1;
   /** Time of day of the answer, "14:32". */
   at: string;
   rows: WatchRow[];
+  /** Hot water now; absent when the app cannot switch the pump. */
+  action?: WatchAction;
+  /** After a command: how it went. */
+  outcome?: { done: boolean; message: string };
 }
+
+/** The body of the POST. */
+export const HOT_WATER = 'hot_water';
 
 /** What the overview does not carry. */
 export interface WatchExtras {
   /** The recirculation routine; null = not available. */
-  recirc: { enabled: boolean; running: boolean; pipeTemp: number | null; stuck: boolean } | null;
+  recirc: { enabled: boolean; running: boolean; pipeTemp: number | null; stuck: boolean; request: { block: RequestBlock | null; waitSec: number } } | null;
   /** The bathroom's temperature, null when old or not read. */
   bathTemp: number | null;
 }
@@ -76,7 +94,41 @@ const kw = (v: number) => `${number(v, 2)} kW`;
 const clock = new Intl.DateTimeFormat('it-IT', { timeZone: HOME_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const timeOf = (ts: UnixSeconds) => clock.format(new Date(ts * 1000));
 
-export function watchAnswer(o: OverviewAnswer, extras: WatchExtras): WatchAnswer {
+/** Why hot water cannot be asked now, or could not. */
+function blockText(block: RequestBlock, { pipeTemp, request }: NonNullable<WatchExtras['recirc']>): string {
+  switch (block) {
+    case 'off':
+      return 'Routine del ricircolo spenta';
+    case 'stuck':
+      return 'La pompa non si spegne: controlla la presa';
+    case 'running':
+      return 'La pompa è già accesa';
+    case 'warm':
+      return pipeTemp === null ? 'Il tubo è già caldo' : `Il tubo è già caldo: ${degrees(pipeTemp)}`;
+    case 'pause':
+      return `Pausa tra due giri: ancora ${Math.max(1, Math.ceil(request.waitSec / 60))} min`;
+  }
+}
+
+function outcomeOf(result: RequestResult | 'late', recirc: NonNullable<WatchExtras['recirc']>): { done: boolean; message: string } {
+  if (result === 'started') return { done: true, message: 'Pompa accesa: acqua calda in 2–4 minuti' };
+  if (result === 'failed') return { done: false, message: 'La presa della pompa non risponde' };
+  if (result === 'late') return { done: false, message: 'La presa tarda a rispondere: aggiorna tra poco' };
+  return { done: false, message: blockText(result, recirc) };
+}
+
+/** `promise`, or `late` when it takes longer than `ms`: the watch waits only so long (the work goes on). */
+export async function orLate<T>(promise: Promise<T>, ms: number): Promise<T | 'late'> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([promise, new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** `result`: of the hot water just asked, if it was. */
+export function watchAnswer(o: OverviewAnswer, extras: WatchExtras, result?: RequestResult | 'late'): WatchAnswer {
   const rows: WatchRow[] = [];
 
   // Problems first, and only when there are any.
@@ -146,5 +198,20 @@ export function watchAnswer(o: OverviewAnswer, extras: WatchExtras): WatchAnswer
 
   rows.push({ label: 'Esterna', value: degrees(reading?.['outdoorTemp']), tone: 'off' });
 
-  return { v: 1, at: timeOf(o.now), rows };
+  const { recirc } = extras;
+  return {
+    v: 1,
+    at: timeOf(o.now),
+    rows,
+    ...(recirc
+      ? {
+          action: {
+            label: 'Acqua calda adesso',
+            confirm: 'Accendo la pompa del ricircolo?',
+            ...(recirc.request.block ? { off: blockText(recirc.request.block, recirc) } : {}),
+          },
+        }
+      : {}),
+    ...(recirc && result ? { outcome: outcomeOf(result, recirc) } : {}),
+  };
 }

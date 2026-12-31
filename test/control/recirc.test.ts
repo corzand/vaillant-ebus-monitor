@@ -20,6 +20,8 @@ class FakePlug {
   readTs: number | null = null;
   /** Commands that fail before one goes through (Infinity: all of them). */
   failing = 0;
+  /** A failing command goes through all the same: only its answer is lost. */
+  deaf = false;
   readonly commands: boolean[] = [];
 
   status(): PlugStatus {
@@ -39,6 +41,7 @@ class FakePlug {
     this.commands.push(on);
     if (this.failing > 0) {
       this.failing--;
+      if (this.deaf) this.powerW = on ? 7.5 : 0;
       throw new Error('plug recirc: no answer in 100 ms');
     }
     this.powerW = on ? 7.5 : 0;
@@ -311,5 +314,102 @@ describe('RecircController', () => {
     await c.tick(T0 + 4020);
     await c.tick(T0 + 5820);
     assert.equal(mails.length, 2, 'a new silence is told again');
+  });
+
+  it('runs once when asked from the watch, and says why not the other times', async () => {
+    const c = controller();
+    await c.update({ ...ON, maxSec: 480 }, T0 - 3600);
+    await c.reading(T0 - 600, 25);
+    assert.deepEqual(c.requestState(T0), { block: null, waitSec: 0 });
+    assert.equal(await c.request(T0), 'started');
+    assert.deepEqual(c.status(T0 + 30).running, { start: T0, reason: 'watch', tempStart: 25, sec: 30 });
+    assert.equal(await c.request(T0 + 30), 'running');
+    await c.motion(T0 + 40);
+    await c.tick(T0 + 295);
+    assert.deepEqual(plug.commands, [true]);
+    await c.tick(T0 + 300);
+    assert.deepEqual(plug.commands, [true, false], 'five minutes, though the routine may run for eight');
+    assert.equal(await c.request(T0 + 400), 'pause');
+    assert.deepEqual(c.requestState(T0 + 400), { block: 'pause', waitSec: 500 });
+    assert.deepEqual(events('recirc_auto'), [{ ts: T0, tsEnd: T0 + 300, data: { start: 'watch', stop: 'max', tempStart: 25, tempStop: 25 } }]);
+    await c.reading(T0 + 890, 31);
+    assert.equal(await c.request(T0 + 900), 'warm');
+    assert.deepEqual(events('recirc_skip'), [], 'a refusal is told to who asked, not recorded');
+    assert.deepEqual(plug.commands, [true, false]);
+  });
+
+  it('two requests at once start the pump once', async () => {
+    const c = controller();
+    await c.update(ON, T0 - 3600);
+    await c.reading(T0 - 600, 25);
+    assert.deepEqual(await Promise.all([c.request(T0), c.request(T0)]), ['started', 'running']);
+    assert.deepEqual(plug.commands, [true]);
+  });
+
+  it('refuses the watch with the routine off, and with a pump on by hand', async () => {
+    const c = controller();
+    await c.reading(T0 - 600, 25);
+    assert.equal(await c.request(T0), 'off');
+    await c.update(ON, T0);
+    plug.powerW = 7.5;
+    plug.readTs = T0 + 60;
+    assert.equal(await c.request(T0 + 70), 'running');
+    assert.equal(c.requestState(T0 + 60 + 151).block, null, 'an old reading says nothing');
+    assert.deepEqual(plug.commands, []);
+  });
+
+  it('refuses the watch while the pump does not switch off', async () => {
+    const c = controller();
+    await c.update(ON, T0 - 3600);
+    await c.reading(T0 - 600, 25);
+    await c.request(T0);
+    plug.failing = Infinity;
+    await c.tick(T0 + 300);
+    assert.equal(await c.request(T0 + 1000), 'stuck');
+  });
+
+  it('tells the watch that the plug does not answer, and lets it ask again', async () => {
+    const c = controller();
+    await c.update(ON, T0 - 3600);
+    await c.reading(T0 - 600, 25);
+    plug.failing = 3;
+    assert.equal(await c.request(T0), 'failed');
+    assert.equal(await c.request(T0 + 20), 'started');
+    assert.deepEqual(plug.commands, [true, true, true, true]);
+  });
+
+  it('switches off a pump that started without answering, at the next reading', async () => {
+    const c = controller();
+    await c.update(ON, T0 - 3600);
+    await c.reading(T0 - 600, 25);
+    plug.readTs = T0 - 30;
+    await c.tick(T0 - 5);
+    plug.failing = 3;
+    plug.deaf = true;
+    assert.equal(await c.request(T0), 'failed');
+    await c.tick(T0 + 20);
+    assert.deepEqual(plug.commands, [true, true, true]);
+    plug.readTs = T0 + 60;
+    await c.tick(T0 + 65);
+    assert.deepEqual(plug.commands, [true, true, true, false]);
+    assert.equal(plug.powerW, 0);
+    assert.equal(await c.request(T0 + 70), 'pause');
+    // Once: a pump switched on by hand later is left alone.
+    plug.powerW = 7.5;
+    plug.readTs = T0 + 120;
+    await c.tick(T0 + 125);
+    assert.equal(plug.commands.length, 4);
+  });
+
+  it('keeps the ten minutes across a restart of the app', async () => {
+    const before = controller();
+    await before.update(ON, T0 - 3600);
+    await before.reading(T0 - 600, 25);
+    await before.request(T0);
+    await before.shutdown(T0 + 60);
+    const c = controller(T0 + 90);
+    await c.reading(T0 + 91, 25);
+    assert.equal(await c.request(T0 + 100), 'pause');
+    assert.equal(await c.request(T0 + 660), 'started');
   });
 });

@@ -11,6 +11,7 @@ import {
   limitOf,
   minuteOf,
   settingValue,
+  startLabel,
   stopLabel,
   toForm,
   toHours,
@@ -84,6 +85,7 @@ describe('recirculation routine in the dashboard', () => {
     assert.equal(settingValue('rises', 3), '3');
     assert.equal(stopLabel('rising'), 'il tubo sale');
     assert.equal(stopLabel('altrove'), 'spenta a mano');
+    assert.deepEqual(['cold', 'no_probe', 'watch'].map(startLabel), ['dalla routine', 'dalla routine', 'chiesto dall’orologio']);
   });
 
   it('lists its changes among the settings, opened on Acqua calda', () => {
