@@ -117,6 +117,14 @@ describe('power strip settings', () => {
     for (const bad of ['0', '-3', '900', 'x']) assert.throws(() => loadConfig({ ...strip, TUYA_STRIP_RECIRC_W: bad }), /1 to 200 W/);
   });
 
+  it('takes an "away" switch on an outlet of its own, for the radiator routine', () => {
+    const radiator = { RADIATOR_CONTROL: 'on', SHELLY_RADIATOR_HOST: '10.0.0.6', HUE_BRIDGE: '10.0.0.7', HUE_KEY: 'key' };
+    assert.equal(loadConfig(strip).strip?.awayOutlet, undefined);
+    assert.equal(loadConfig({ ...strip, ...radiator, TUYA_STRIP_AWAY_OUTLET: '3' }).strip?.awayOutlet, 3);
+    for (const taken of ['1', '2']) assert.throws(() => loadConfig({ ...strip, ...radiator, TUYA_STRIP_AWAY_OUTLET: taken }), /AWAY_OUTLET must differ/);
+    assert.throws(() => loadConfig({ ...strip, TUYA_STRIP_AWAY_OUTLET: '3' }), /needs RADIATOR_CONTROL=on/);
+  });
+
   it('guards the water heater\'s outlet only with DHW_OUTLET_GUARD=on, and only on the strip', () => {
     assert.equal(loadConfig(strip).dhwOutletGuard, false);
     assert.equal(loadConfig({ ...strip, DHW_OUTLET_GUARD: 'yes' }).dhwOutletGuard, false);

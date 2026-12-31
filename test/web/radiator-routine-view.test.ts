@@ -49,7 +49,7 @@ describe('radiator routine: the form', () => {
 });
 
 describe('radiator routine: its state in words', () => {
-  const idle = (reason: string | null, more: Partial<RoutineStatus> = {}): RoutineStatus => ({ enabled: true, running: null, idle: reason, window: null, boostUntil: null, temp: 20.8, lastMotion: NOW - 4 * 3600, failing: false, ...more });
+  const idle = (reason: string | null, more: Partial<RoutineStatus> = {}): RoutineStatus => ({ enabled: true, running: null, idle: reason, window: null, boostUntil: null, temp: 20.8, lastMotion: NOW - 4 * 3600, outSince: null, failing: false, ...more });
   const say = (s: RoutineStatus) => routineState(s, DEFAULT_SETTINGS, NOW, () => '19:30');
 
   it('says what it does and why it does not heat', () => {
@@ -60,6 +60,9 @@ describe('radiator routine: its state in words', () => {
     assert.equal(say(idle('warm')).sub, 'caldo abbastanza: riparte sotto 20,5 °C');
     assert.deepEqual([say(idle('nobody')).value, say(idle('nobody')).sub], ['aspetta qualcuno', 'ultimo movimento in bagno 4 ore fa']);
     assert.equal(say(idle('away', { lastMotion: null })).sub, 'mai visto nessuno in bagno');
+    const out = (sec: number) => say(idle('out', { outSince: NOW - sec }));
+    assert.deepEqual([out(1500).value, out(1500).sub], ['siete fuori', 'da 25 min: riprende quando lo dite, o con un movimento in bagno']);
+    assert.deepEqual([out(4000), out(30 * 3600)].map((s) => s.sub.split(':')[0]), ['da un’ora', 'da 30 ore']);
     assert.equal(say(idle('no_temp')).tone, 'warn');
     assert.equal(say(idle('hours')).sub, 'ora è fuori orario');
   });

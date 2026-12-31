@@ -35,7 +35,7 @@ describe('radiator hours', () => {
 
 describe('RadiatorLogic', () => {
   let logic: RadiatorLogic;
-  const decide = (now: number, temp: number | null, quietSec: number | null = 600) => logic.decide(now, { temp, lastMotion: quietSec === null ? null : now - quietSec });
+  const decide = (now: number, temp: number | null, quietSec: number | null = 600, out = false) => logic.decide(now, { temp, lastMotion: quietSec === null ? null : now - quietSec, out });
   const idle = (reason: string) => ({ heat: false, reason });
   const HEAT = { heat: true, reason: 'window' };
 
@@ -80,6 +80,13 @@ describe('RadiatorLogic', () => {
     logic.started();
     assert.deepEqual(decide(EVENING, 19, 3 * HOUR), idle('nobody'), 'gone out again');
     assert.deepEqual(decide(EVENING, 19, 13 * HOUR), idle('away'));
+  });
+
+  it('does not heat while the household says it is out, unless asked', () => {
+    assert.deepEqual(decide(MORNING, 18, 600, true), idle('out'));
+    assert.deepEqual(decide(at('2026-12-16T12:00'), 18, 600, true), idle('out'), 'said also outside the hours');
+    logic.boost(MORNING + 1800);
+    assert.deepEqual(decide(MORNING, 18, 600, true), { heat: true, reason: 'boost' });
   });
 
   it('"heat now" ignores the hours and who is at home, not the target nor a missing temperature', () => {

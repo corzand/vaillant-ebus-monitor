@@ -26,6 +26,7 @@ import { PowerStrip } from './tuya/strip.ts';
 import { HueMotion } from './hue/motion.ts';
 import { HueTemperature } from './hue/temperature.ts';
 import { RecircInputs } from './recirc/inputs.ts';
+import { AwaySwitch } from './control/away.ts';
 import { OutletGuard } from './control/outlet-guard.ts';
 import { RadiatorController } from './control/radiator.ts';
 import { RecircController } from './control/recirc.ts';
@@ -94,6 +95,7 @@ if (recircControl && recircInputs) {
 }
 
 // The electric radiator's routine (RADIATOR_CONTROL=on): idle until turned on in the dashboard.
+const away = strip && config.strip?.awayOutlet !== undefined ? new AwaySwitch({ db, strip, lastMotion: () => lastMotion(db), log }) : undefined;
 const radiatorShelly = config.plugs.radiator;
 const radiatorControl =
   config.radiatorControl && radiatorShelly && plugs.radiator && bathTemp
@@ -105,6 +107,7 @@ const radiatorControl =
         reader: plugs.radiator,
         room: () => bathTemp.status(),
         lastMotion: () => lastMotion(db),
+        ...(away ? { away } : {}),
         notifier,
         log,
       })
@@ -190,7 +193,13 @@ acquisition.start();
 recircInputs?.start();
 const recircTimer = recircControl ? setInterval(() => void recircControl.tick(Math.floor(Date.now() / 1000)), 5000) : undefined;
 radiatorMotion?.start();
-const radiatorTimer = radiatorControl ? setInterval(() => void radiatorControl.tick(Math.floor(Date.now() / 1000)), 10_000) : undefined;
+const radiatorTimer = radiatorControl
+  ? setInterval(() => {
+      const now = Math.floor(Date.now() / 1000);
+      away?.check(now).catch((err: Error) => log('error', 'away switch check failed', { error: err.message }));
+      void radiatorControl.tick(now);
+    }, 10_000)
+  : undefined;
 jobs.start();
 server.listen(config.httpPort, () =>
   log('info', 'pdc-monitor started', {
@@ -211,6 +220,7 @@ server.listen(config.httpPort, () =>
     dhwOutletGuard: config.dhwOutletGuard,
     bathTemp: config.hue ? 'hue' : 'off',
     radiatorControl: radiatorControl ? (radiatorControl.getSettings().enabled ? 'on' : 'off in the dashboard') : 'off',
+    awaySwitch: away ? `outlet ${config.strip!.awayOutlet}` : 'none',
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),

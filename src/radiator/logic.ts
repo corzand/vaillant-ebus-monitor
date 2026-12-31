@@ -41,11 +41,13 @@ export interface Inputs {
   /** The room's temperature; null when it cannot be trusted. */
   temp: number | null;
   lastMotion: UnixSeconds | null;
+  /** The household said it is out (src/control/away.ts). */
+  out: boolean;
 }
 
 export type StartReason = 'window' | 'boost';
-/** Why the radiator does not heat. */
-export type IdleReason = 'hours' | 'warm' | 'away' | 'nobody' | 'no_temp' | 'pause' | Hold;
+/** Why the radiator does not heat: 'out' was said by somebody, 'away' and 'nobody' come from the motion. */
+export type IdleReason = 'hours' | 'warm' | 'out' | 'away' | 'nobody' | 'no_temp' | 'pause' | Hold;
 /** Left off for the rest of the window: switched off by hand, or on for too long without reaching the target. */
 export type Hold = 'by_hand' | 'long';
 
@@ -126,11 +128,12 @@ export class RadiatorLogic {
     this.heating = true;
   }
 
-  decide(now: UnixSeconds, { temp, lastMotion }: Inputs): Decision {
+  decide(now: UnixSeconds, { temp, lastMotion, out }: Inputs): Decision {
     const boost = this.boostEnd > now;
     const window = windowAt(this.current, now);
     const no = (reason: IdleReason): Decision => ({ heat: false, reason });
     if (!boost) {
+      if (out) return no('out');
       if (!window) return no('hours');
       if (now < this.heldUntil) return no(this.held);
       const quietSec = lastMotion === null ? Infinity : now - lastMotion;

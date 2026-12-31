@@ -28,6 +28,8 @@ class House {
   room: BathTempStatus = { lastTs: T0, lastTemp: 19, changedTs: T0, battery: 80, failuresInARow: 0, lastError: null };
   reading: PlugStatus = { lastReadingTs: null, lastReading: null, failuresInARow: 0, lastError: null };
   motion: number | null = T0 - 3600;
+  outSince: number | null = null;
+  backTs: number | null = null;
   /** The room's temperature moves by itself; false: the value never changes. */
   alive = true;
   readonly commands: string[] = [];
@@ -78,6 +80,7 @@ describe('RadiatorController', () => {
       reader: { status: () => house.reading, exclusive: (fn) => fn() },
       room: () => house.room,
       lastMotion: () => house.motion,
+      away: { outSince: () => house.outSince, backTs: () => house.backTs },
       notifier: { send: async (subject) => void mails.push(subject) },
       log: silentLogger,
       clock: () => house.now,
@@ -248,6 +251,51 @@ describe('RadiatorController', () => {
     assert.equal(house.relay, true);
     await c.boost(0, house.now);
     assert.equal(house.relay, false);
+  });
+
+  it('stops when the household goes out, and starts again when it is back', async () => {
+    await runTo(T0 + 600);
+    house.outSince = house.now;
+    await runTo(T0 + 610);
+    assert.equal(house.relay, false);
+    assert.equal((runs()[0] as { stop?: string }).stop, 'out');
+    assert.deepEqual([c.status(house.now).idle, c.status(house.now).outSince], ['out', T0 + 600]);
+    await runTo(T0 + 1800);
+    assert.equal(house.relay, false);
+    house.outSince = null;
+    await runTo(T0 + 1810);
+    assert.equal(house.relay, true);
+  });
+
+  it('switches off a radiator left on by hand when the household goes out', async () => {
+    house.advance(at('2026-12-16T12:00'));
+    house.relay = true;
+    await runTo(house.now + 300);
+    assert.equal(house.relay, true);
+    house.outSince = house.now;
+    await runTo(house.now + 60);
+    assert.equal(house.relay, false);
+  });
+
+  it('going out ends "heat now"; asked while out, it heats', async () => {
+    house.advance(at('2026-12-16T12:00'));
+    await c.boost(30, house.now);
+    house.outSince = house.now;
+    await runTo(house.now + 10);
+    assert.deepEqual([house.relay, c.status(house.now).boostUntil], [false, null]);
+    await c.boost(30, house.now);
+    await runTo(house.now + 600);
+    assert.equal(house.relay, true);
+  });
+
+  it('said to be back, the evening window heats before anybody is seen in the bathroom', async () => {
+    house.advance(at('2026-12-16T19:30'));
+    house.motion = at('2026-12-16T14:00');
+    await runTo(house.now + 60);
+    assert.equal(c.status(house.now).idle, 'nobody');
+    house.backTs = house.now;
+    await runTo(house.now + 10);
+    assert.equal(house.relay, true);
   });
 
   it('keeps trying an "off" that does not go through, and tells it', async () => {
