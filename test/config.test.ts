@@ -153,3 +153,13 @@ describe('electric radiator settings', () => {
     assert.throws(() => loadConfig({ SHELLY_RADIATOR_HOST: '10.0.0.4', RADIATOR_CONTROL: 'on' }), /RADIATOR_CONTROL=on needs/);
   });
 });
+
+describe('watch access', () => {
+  it('is off without its tag, and never the dashboard\'s', () => {
+    const env = { ACCESS_TEAM_DOMAIN: 'example.cloudflareaccess.com', ACCESS_AUD: 'dashboard' };
+    assert.equal(loadConfig(env).watchAccess, undefined);
+    assert.deepEqual(loadConfig({ ...env, ACCESS_WATCH_AUD: 'watch' }).watchAccess, { teamDomain: 'example.cloudflareaccess.com', aud: 'watch' });
+    assert.throws(() => loadConfig({ ...env, ACCESS_WATCH_AUD: 'dashboard' }), /separate/);
+    assert.throws(() => loadConfig({ ACCESS_WATCH_AUD: 'watch' }), /ACCESS_TEAM_DOMAIN/);
+  });
+});

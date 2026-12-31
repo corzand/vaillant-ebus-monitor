@@ -176,6 +176,7 @@ const server = createWebServer({
   log,
   ...(config.remoteAuth ? { remoteAuth: config.remoteAuth } : {}),
   ...(config.access ? { access: new AccessVerifier(config.access.teamDomain, config.access.aud) } : {}),
+  ...(config.watchAccess ? { watchAccess: new AccessVerifier(config.watchAccess.teamDomain, config.watchAccess.aud) } : {}),
   ...(solar ? { solar } : {}),
   ...(config.charging ? { cars: config.charging.cars.map((c) => c.name) } : {}),
   ...(tariff ? { tariff } : {}),
@@ -212,6 +213,7 @@ server.listen(config.httpPort, () =>
     bathTemp: config.hue ? 'hue' : 'off',
     radiatorControl: radiatorControl ? (radiatorControl.getSettings().enabled ? 'on' : 'off in the dashboard') : 'off',
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',
+    watch: Boolean(config.watchAccess),
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),
 );

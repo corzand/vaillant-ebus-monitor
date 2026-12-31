@@ -1,0 +1,35 @@
+{
+  "configVersion": "v3",
+  "app": {
+    "appId": 24817,
+    "appName": "Casa",
+    "appType": "app",
+    "version": { "code": 1, "name": "0.1.0" },
+    "icon": "icon.png",
+    "vender": "vaillant-ebus-monitor",
+    "description": "Pompa di calore, fotovoltaico e acqua calda, in sola lettura"
+  },
+  "permissions": ["data:os.device.info"],
+  "runtime": {
+    "apiVersion": { "compatible": "4.0", "target": "4.0", "minVersion": "4.0" }
+  },
+  "debug": false,
+  "targets": {
+    "home": {
+      "module": {
+        "page": { "pages": ["page/index"] },
+        "app-side": { "path": "app-side/index" },
+        "setting": { "path": "setting/index" }
+      },
+      "platforms": [
+        { "st": "r", "dw": 466 },
+        { "st": "s", "dw": 390 }
+      ]
+    }
+  },
+  "i18n": {
+    "it-IT": { "appName": "Casa" },
+    "en-US": { "appName": "Casa" }
+  },
+  "defaultLanguage": "it-IT"
+}

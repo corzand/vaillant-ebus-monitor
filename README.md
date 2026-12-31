@@ -61,6 +61,7 @@ EBUSD_URL=http://localhost:8080 npm run snapshot    # legge una volta tutto il c
 - [`docs/deploy.md`](docs/deploy.md): l'app, la replica Litestream e l'aggiornamento automatico da GHCR. La CI costruisce l'immagine arm64 come `ghcr.io/<utente>/<repository>`. Nei file di [`deploy/`](deploy/) e in `docs/deploy.md` sostituisci `OWNER/vaillant-ebus-monitor` con il tuo.
 - [`docs/ripristino.md`](docs/ripristino.md): ripristino dopo un guasto.
 - [`docs/accesso-remoto.md`](docs/accesso-remoto.md): accesso da fuori casa con un tunnel Cloudflare e Cloudflare Access.
+- [`docs/orologio.md`](docs/orologio.md): l'app per gli orologi Amazfit (Zepp OS), in sola lettura.
 
 La configurazione arriva da variabili d'ambiente ([`src/config.ts`](src/config.ts), esempio in [`deploy/.env.example`](deploy/.env.example)). Imposta `WEATHER_LATITUDE` e `WEATHER_LONGITUDE` sulla tua zona: il valore predefinito è solo un esempio.
 
