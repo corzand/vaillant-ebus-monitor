@@ -179,6 +179,23 @@ describe('RadiatorController', () => {
     assert.equal(house.relay, true, 'a new value is good');
   });
 
+  it('never heats for more than 90 minutes in a row, whatever the temperature says, and tells it', async () => {
+    saveSettings(db, { ...ON, workdays: [{ fromMin: 7 * 60, toMin: 11 * 60, ahead: true }, { fromMin: 12 * 60, toMin: 13 * 60, ahead: true }] }, T0 - 60);
+    c = build();
+    await runTo(T0 + 89 * 60);
+    assert.equal(house.relay, true);
+    await runTo(T0 + 91 * 60);
+    assert.equal(house.relay, false);
+    assert.deepEqual([c.status(house.now).idle, mails], ['long', ['termosifone: spento dopo 90 minuti']]);
+    assert.equal(runs()[0]!.to, 90 * 60 + 10);
+    // Off for the rest of the window; the next one heats again.
+    await runTo(T0 + 299 * 60);
+    assert.equal(house.relay, false);
+    await runTo(T0 + 301 * 60);
+    assert.equal(house.relay, true);
+    assert.equal(mails.length, 1);
+  });
+
   it('leaves it off when somebody switches it off by hand', async () => {
     await runTo(T0 + 600);
     house.relay = false;

@@ -17,8 +17,9 @@ import { RADIATOR_ON_W } from '../tuya/summary.ts';
  * in the environment makes it available at all.
  *
  * Whatever happens to the app, the radiator goes off: every "on" carries a timer the Shelly runs by itself
- * (src/shelly/switch.ts), renewed here only while the room is cold and its thermometer answers. The
- * radiator's own thermostat stays in series, as an upper limit.
+ * (src/shelly/switch.ts), renewed here only while the room is cold and its thermometer answers, and never for
+ * more than MAX_RUN_SEC in a row. The radiator's own thermostat is not relied on: one was seen heating on,
+ * well above its setting.
  */
 
 /** The timer is renewed this long after the last time. */
@@ -30,6 +31,11 @@ const TEMP_FRESH_SEC = 5 * 60;
 const FROZEN_SEC = 45 * 60;
 /** On for this long without drawing power (its thermostat works in cycles of 10 minutes): the user is told. */
 const COLD_SEC = 20 * 60;
+/**
+ * The longest run. A room still below the target by then has a thermometer in the wrong place, or fallen, or an
+ * open window: the radiator stays off for the rest of the window and the user is told.
+ */
+export const MAX_RUN_SEC = 90 * 60;
 const NO_TEMP_MAIL_SEC = 30 * 60;
 const COMMAND_MAIL_SEC = 10 * 60;
 const COLD_MAIL_EVERY_SEC = 24 * 3600;
@@ -159,6 +165,7 @@ export class RadiatorController {
     if (!this.settings.enabled) return;
     this.followRelay(now);
     this.checkFrozen(now);
+    if (this.run && now - this.run.start >= MAX_RUN_SEC) await this.stopLong(now);
     const temp = this.temperature(now);
     const decision = this.logic.decide(now, { temp, lastMotion: this.d.lastMotion() });
     this.idle = decision.heat ? null : decision.reason;
@@ -201,7 +208,7 @@ export class RadiatorController {
   private byHand(now: UnixSeconds): void {
     this.record(now, 'altrove');
     this.run = null;
-    this.logic.offByHand(now);
+    this.logic.hold(now, 'by_hand');
     this.idle = 'by_hand';
   }
 
@@ -246,6 +253,17 @@ export class RadiatorController {
     this.run = null;
     this.logic.stopped(now);
     await this.switchOff(now);
+  }
+
+  private async stopLong(now: UnixSeconds): Promise<void> {
+    const { start, tempStart } = this.run!;
+    const degrees = (t: number | null) => (t === null ? '—' : `${t.toLocaleString('it-IT', { maximumFractionDigits: 1 })} °C`);
+    await this.stop(now, 'long');
+    this.logic.hold(now, 'long');
+    await this.d.notifier.send(
+      'termosifone: spento dopo 90 minuti',
+      `Il termosifone scaldava dalle ${formatTime(start)} e il bagno non è arrivato a ${degrees(this.settings.target)}: da ${degrees(tempStart)} a ${degrees(this.d.room().lastTemp)}. L'ho spento fino alla prossima fascia.\nControlla che il sensore Hue sia al suo posto, lontano da finestre e correnti d'aria, e che la finestra sia chiusa.`,
+    );
   }
 
   private async switchOff(now: UnixSeconds): Promise<void> {

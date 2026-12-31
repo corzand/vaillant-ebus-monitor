@@ -80,6 +80,6 @@ describe('radiator routine: its events in words', () => {
   });
 
   it('names every reason a run ends for', () => {
-    for (const stop of ['warm', 'hours', 'nobody', 'away', 'no_temp', 'altrove', 'disattivata', 'app', 'timer']) assert.notEqual(radiatorStop(stop), stop);
+    for (const stop of ['warm', 'hours', 'nobody', 'away', 'no_temp', 'long', 'altrove', 'disattivata', 'app', 'timer']) assert.notEqual(radiatorStop(stop), stop);
   });
 });

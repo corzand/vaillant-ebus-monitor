@@ -141,6 +141,8 @@ export function routineState(s: RoutineStatus, settings: RadiatorSettings, now: 
       return { value: 'aspetta qualcuno', sub: seen, tone: undefined };
     case 'by_hand':
       return { value: 'ferma', sub: 'spento a mano: riprende dalla prossima fascia', tone: undefined };
+    case 'long':
+      return { value: 'ferma', sub: 'ha scaldato 90 minuti senza arrivare alla temperatura: riprende dalla prossima fascia', tone: 'warn' };
     case 'pause':
       return { value: 'in pausa', sub: 'riparte tra qualche minuto', tone: undefined };
     case 'no_temp':
@@ -162,6 +164,8 @@ export function radiatorStop(stop: string): string {
       return 'nessuno in casa';
     case 'no_temp':
       return 'temperatura mancante';
+    case 'long':
+      return 'limite di 90 minuti';
     case 'altrove':
       return 'spento a mano';
     case 'disattivata':

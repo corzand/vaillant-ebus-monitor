@@ -98,10 +98,10 @@ describe('RadiatorLogic', () => {
 
   it('leaves it off for the rest of the window when switched off by hand', () => {
     logic.started();
-    logic.offByHand(EVENING);
+    logic.hold(EVENING, 'by_hand');
     assert.deepEqual(decide(EVENING + HOUR, 18), idle('by_hand'));
     assert.deepEqual(decide(at('2026-12-17T07:10'), 18), HEAT, 'the next window is another story');
-    logic.offByHand(at('2026-12-17T19:10'));
+    logic.hold(at('2026-12-17T19:10'), 'by_hand');
     logic.boost(at('2026-12-17T20:00'));
     assert.deepEqual(decide(at('2026-12-17T19:11'), 18), { heat: true, reason: 'boost' }, 'unless asked');
   });

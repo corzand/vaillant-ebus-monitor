@@ -45,7 +45,9 @@ export interface Inputs {
 
 export type StartReason = 'window' | 'boost';
 /** Why the radiator does not heat. */
-export type IdleReason = 'hours' | 'warm' | 'away' | 'nobody' | 'no_temp' | 'pause' | 'by_hand';
+export type IdleReason = 'hours' | 'warm' | 'away' | 'nobody' | 'no_temp' | 'pause' | Hold;
+/** Left off for the rest of the window: switched off by hand, or on for too long without reaching the target. */
+export type Hold = 'by_hand' | 'long';
 
 export type Decision = { heat: true; reason: StartReason } | { heat: false; reason: IdleReason };
 
@@ -74,8 +76,9 @@ export class RadiatorLogic {
   private heating = false;
   private lastStop = -Infinity;
   private boostEnd = -Infinity;
-  /** Switched off by hand: left off until then. */
+  /** Left off until then, and why. */
   private heldUntil = -Infinity;
+  private held: Hold = 'by_hand';
 
   constructor(rules: RadiatorRules) {
     this.current = rules;
@@ -105,8 +108,9 @@ export class RadiatorLogic {
     this.boostEnd = -Infinity;
   }
 
-  /** Switched off by hand while it was heating: left alone for the rest of the window, or of the "heat now". */
-  offByHand(now: UnixSeconds): void {
+  /** The radiator is off and stays so for the rest of the window, or of the "heat now". */
+  hold(now: UnixSeconds, why: Hold): void {
+    this.held = why;
     this.heldUntil = Math.max(windowAt(this.current, now)?.end ?? now, now + MIN_PAUSE_SEC);
     this.boostEnd = -Infinity;
     this.stopped(now);
@@ -128,7 +132,7 @@ export class RadiatorLogic {
     const no = (reason: IdleReason): Decision => ({ heat: false, reason });
     if (!boost) {
       if (!window) return no('hours');
-      if (now < this.heldUntil) return no('by_hand');
+      if (now < this.heldUntil) return no(this.held);
       const quietSec = lastMotion === null ? Infinity : now - lastMotion;
       if (quietSec >= this.current.awaySec) return no('away');
       if (!window.ahead && quietSec >= this.current.presentSec) return no('nobody');
