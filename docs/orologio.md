@@ -46,4 +46,5 @@ Serve un account gratuito Zepp Open Platform, lo stesso dell'app Zepp.
 ## Prove
 
 - `npm test` controlla le righe, l'accesso, il codice di collegamento e l'impaginazione (niente tagliato dal bordo tondo).
-- `npm run build`, in `watch/`, compila il pacchetto in `dist/`.
+- `npm run build`, in `watch/`, compila il pacchetto in `dist/`. **Non basta a dire che `preview` funziona:** `build` riscrive le classi JavaScript, `preview` no.
+- La libreria `@zeppos/zml` è ferma alla 0.0.43. La 0.0.50 ha una classe con un campo chiamato `set`, che il compilatore di Zepp (`qjsc` 1.0.2) rifiuta in `preview` con `SyntaxError: invalid property name at app.js:1`. Prima di aggiornarla, prova `npm run preview`.
