@@ -23,10 +23,15 @@ import { switchPlug } from './tuya/plug.ts';
 import { DHW_DEVICE, PlugReader, RADIATOR_DEVICE, RECIRC_DEVICE } from './tuya/reader.ts';
 import { RecircAlert } from './tuya/recirc-alert.ts';
 import { PowerStrip } from './tuya/strip.ts';
+import { HueMotion } from './hue/motion.ts';
 import { HueTemperature } from './hue/temperature.ts';
 import { RecircInputs } from './recirc/inputs.ts';
 import { OutletGuard } from './control/outlet-guard.ts';
+import { RadiatorController } from './control/radiator.ts';
 import { RecircController } from './control/recirc.ts';
+import { lastMotion, storeMotion } from './recirc/store.ts';
+import { readShelly } from './shelly/meter.ts';
+import { shellyOff, shellyOn } from './shelly/switch.ts';
 import { openDb } from './store/db.ts';
 import { Store } from './store/store.ts';
 import { AccessVerifier } from './web/access-jwt.ts';
@@ -87,6 +92,26 @@ if (recircControl && recircInputs) {
   recircInputs.onReading = (ts, temp) => void recircControl.reading(ts, temp);
   recircInputs.onMotion = (ts) => void recircControl.motion(ts);
 }
+
+// The electric radiator's routine (RADIATOR_CONTROL=on): idle until turned on in the dashboard.
+const radiatorShelly = config.plugs.radiator;
+const radiatorControl =
+  config.radiatorControl && radiatorShelly && plugs.radiator && bathTemp
+    ? new RadiatorController({
+        db,
+        on: () => shellyOn(radiatorShelly),
+        off: () => shellyOff(radiatorShelly),
+        isOn: async () => (await readShelly(radiatorShelly)).on === true,
+        reader: plugs.radiator,
+        room: () => bathTemp.status(),
+        lastMotion: () => lastMotion(db),
+        notifier,
+        log,
+      })
+    : undefined;
+// Its motion comes with the recirculation's inputs; without them, the sensor is followed for the radiator alone.
+const radiatorMotion =
+  radiatorControl && config.hue && !config.recirc?.hue ? new HueMotion(config.hue, () => storeMotion(db, Math.floor(Date.now() / 1000)), log) : undefined;
 
 const jobs = new Jobs({
   db,
@@ -158,11 +183,14 @@ const server = createWebServer({
   ...(bathTemp ? { bathTemp } : {}),
   ...(recircInputs ? { recirc: recircInputs } : {}),
   ...(recircControl ? { recircControl } : {}),
+  ...(radiatorControl ? { radiatorControl } : {}),
 });
 
 acquisition.start();
 recircInputs?.start();
 const recircTimer = recircControl ? setInterval(() => void recircControl.tick(Math.floor(Date.now() / 1000)), 5000) : undefined;
+radiatorMotion?.start();
+const radiatorTimer = radiatorControl ? setInterval(() => void radiatorControl.tick(Math.floor(Date.now() / 1000)), 10_000) : undefined;
 jobs.start();
 server.listen(config.httpPort, () =>
   log('info', 'pdc-monitor started', {
@@ -182,6 +210,7 @@ server.listen(config.httpPort, () =>
     plugs: Object.keys(plugs).join('+') || 'none',
     dhwOutletGuard: config.dhwOutletGuard,
     bathTemp: config.hue ? 'hue' : 'off',
+    radiatorControl: radiatorControl ? (radiatorControl.getSettings().enabled ? 'on' : 'off in the dashboard') : 'off',
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',
   }),
@@ -194,7 +223,10 @@ async function shutdown(signal: string): Promise<void> {
   log('info', 'stopping', { signal });
   jobs.stop();
   if (recircTimer) clearInterval(recircTimer);
+  if (radiatorTimer) clearInterval(radiatorTimer);
   await recircControl?.shutdown(Math.floor(Date.now() / 1000));
+  await radiatorControl?.shutdown(Math.floor(Date.now() / 1000));
+  radiatorMotion?.stop();
   recircInputs?.stop();
   server.close();
   await acquisition.stop();

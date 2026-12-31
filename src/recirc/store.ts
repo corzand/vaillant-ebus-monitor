@@ -25,6 +25,10 @@ export function motions(db: Db, from: UnixSeconds, to: UnixSeconds): UnixSeconds
   return (db.prepare('SELECT ts FROM motion WHERE ts >= ? AND ts < ? ORDER BY ts').all(from, to) as { ts: number }[]).map((r) => r.ts);
 }
 
+export function lastMotion(db: Db): UnixSeconds | null {
+  return (db.prepare('SELECT MAX(ts) AS ts FROM motion').get() as { ts: number | null }).ts;
+}
+
 /** Same retention as the minute readings. */
 export function runRecircRetention(db: Db, now: UnixSeconds, retentionDays: number): number {
   const before = now - retentionDays * 86_400;

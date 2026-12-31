@@ -7,7 +7,8 @@
  *   and no token the app never calls SolarEdge, it only shows that the link is not authorized.
  * - fake water-heater and recirculation-pump plugs (Tuya protocol) on ports 8098 and 8097, with 7 days
  *   of minute readings; the pump is stuck on for 40 minutes once, to show the alert;
- * - a fake Shelly with the electric radiator on port 8096, with the same 7 days;
+ * - a fake Shelly with the electric radiator on port 8096, with the same 7 days; its routine can be turned
+ *   on in the dashboard, and from its first command the radiator and the bathroom follow it;
  * - a fake Hue bridge with the bathroom's sensor on port 8095, with the same 7 days of temperatures.
  * Delete ./data/dev.db to regenerate the history.
  */
@@ -71,6 +72,8 @@ process.env['TUYA_RECIRC_PORT'] ??= String(FAKE_PUMP_PORT);
 process.env['TUYA_RECIRC_ID'] ??= fakePump.deviceId;
 process.env['TUYA_RECIRC_KEY'] ??= fakePump.key.toString();
 const fakeShelly = new FakeShelly();
+// Only the fake one may be switched.
+if (process.env['SHELLY_RADIATOR_HOST'] === undefined) process.env['RADIATOR_CONTROL'] ??= 'on';
 process.env['SHELLY_RADIATOR_HOST'] ??= '127.0.0.1';
 process.env['SHELLY_RADIATOR_PORT'] ??= String(FAKE_SHELLY_PORT);
 const fakeHue = new FakeHue();
@@ -261,14 +264,21 @@ function seedRecircProbe(): void {
 }
 
 async function startFakePlug(): Promise<void> {
+  let bathTemp = bathTempAt(now);
   const update = () => {
     const t = Math.floor(Date.now() / 1000);
     const powerW = waterHeaterW(t);
     fakePlug.dps = { '18': Math.round((powerW / 233) * 1000), '19': Math.round(powerW * 10), '20': 2330 };
     const pump = pumpW(t);
-    fakeShelly.on = radiatorOn(t);
-    fakeShelly.powerW = radiatorW(t);
-    fakeHue.temp = bathTempAt(t);
+    if (fakeShelly.requests.some((r) => r.includes('turn='))) {
+      fakeShelly.powerW = fakeShelly.on ? 500 : 0;
+      bathTemp += fakeShelly.on ? 0.05 : -0.01;
+    } else {
+      fakeShelly.on = radiatorOn(t);
+      fakeShelly.powerW = radiatorW(t);
+      bathTemp = bathTempAt(t);
+    }
+    fakeHue.temp = Math.round(bathTemp * 10) / 10;
     fakeHue.changed = new Date(t * 1000).toISOString();
     fakePump.dps = { '18': Math.round((pump / 235) * 1000), '19': Math.round(pump * 10), '20': 2350 };
   };

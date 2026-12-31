@@ -13,6 +13,7 @@
   import Cycles from './heating/Cycles.svelte';
   import DaysTable from './heating/DaysTable.svelte';
   import Radiator from './heating/Radiator.svelte';
+  import RadiatorRoutine from './heating/RadiatorRoutine.svelte';
   import Totals from './heating/Totals.svelte';
 
   /**
@@ -196,6 +197,7 @@
 </section>
 
 <Radiator cost={cost ? cost.radiatorEur : cost} />
+<RadiatorRoutine />
 
 <section aria-labelledby="params-title">
   <h2 id="params-title">Impostazioni</h2>

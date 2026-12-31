@@ -10,8 +10,8 @@ export const FILTERS: readonly { id: EventFilter; label: string; kinds: readonly
   { id: 'all', label: 'Tutti', kinds: [] },
   { id: 'notes', label: 'Note', kinds: ['note'] },
   // The tests that wrote settings (restart, room modulation) are settings too, and so are the
-  // recirculation routine's. Its runs are not events here (several a day): Acqua calda lists them.
-  { id: 'settings', label: 'Impostazioni', kinds: ['setting_change', 'setting_baseline', 'restart_test', 'restart_test_done', 'modulation_test', 'recirc_settings'] },
+  // recirculation and radiator routines'. Their runs are not events here (several a day).
+  { id: 'settings', label: 'Impostazioni', kinds: ['setting_change', 'setting_baseline', 'restart_test', 'restart_test_done', 'modulation_test', 'recirc_settings', 'radiator_settings'] },
   { id: 'anomalies', label: 'Anomalie', kinds: ['anomaly', 'low_regime', 'recirc_long', 'dhw_outlet'] },
   { id: 'system', label: 'Sistema', kinds: ['bus_down', 'samples_dropped', 'deploy', 'clock_set'] },
 ];
@@ -53,6 +53,7 @@ export function contextOf(e: { kind: string; ts: number; tsEnd: number | null },
   switch (e.kind) {
     case 'setting_change':
     case 'setting_baseline':
+    case 'radiator_settings':
       return around('#/riscaldamento', 2 * DAY, 2 * DAY);
     case 'anomaly':
     case 'low_regime':
