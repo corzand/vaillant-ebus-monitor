@@ -5,6 +5,8 @@ export interface AlarmArea {
   name: string;
   state: 'unset' | 'set' | 'alarm' | 'setting' | 'blocked' | 'notReady' | 'cancelled' | null;
   faults: string[];
+  canSet: boolean;
+  canUnset: boolean;
 }
 
 export interface AlarmInput {
@@ -12,6 +14,7 @@ export interface AlarmInput {
   name: string;
   state: 'closed' | 'open' | 'problem' | null;
   omitted: boolean;
+  areas: number[];
 }
 
 export interface AlarmOutput {
@@ -32,7 +35,7 @@ export type Failure = 'credentials' | 'busy' | 'notPolling' | 'expired' | 'offli
 export type AlarmAnswer =
   | { available: false }
   | { available: true; locked: true }
-  | { available: true; locked: false; connection: 'off' | 'connecting' | 'live'; failure: Failure | null; panel: Panel | null; readTs: number | null };
+  | { available: true; locked: false; areasControl: boolean; connection: 'off' | 'connecting' | 'live'; failure: Failure | null; panel: Panel | null; readTs: number | null };
 
 const AREA: Record<NonNullable<AlarmArea['state']>, string> = {
   unset: 'Disinserita',
@@ -66,6 +69,45 @@ export function describeInputs(inputs: readonly AlarmInput[]): { text: string; n
 
 /** The inputs that do not guard now: left out when an area was set, as the phone's app does with what is open. */
 export const leftOut = (inputs: readonly AlarmInput[]): string[] => inputs.filter((i) => i.omitted).map((i) => i.name);
+
+export type AreasAction = 'set' | 'unset';
+export type AreasOutcome = 'done' | 'already' | 'notReady' | 'blocked' | 'refused' | 'unconfirmed';
+
+/** Of the chosen areas, those that the command would change and that the app's user may change. */
+export function affected(action: AreasAction, areas: readonly AlarmArea[], chosen: readonly number[]): AlarmArea[] {
+  const on = (a: AlarmArea): boolean => a.state === 'set' || a.state === 'setting' || a.state === 'alarm';
+  return areas.filter((a) => chosen.includes(a.id) && (action === 'set' ? a.canSet && !on(a) && a.state !== 'blocked' : a.canUnset && (on(a) || a.state === null)));
+}
+
+const list = new Intl.ListFormat('it-IT', { type: 'conjunction' });
+
+export const question = (action: AreasAction, areas: readonly AlarmArea[]): string => `${action === 'set' ? 'Inserire' : 'Disinserire'} ${list.format(areas.map((a) => a.name))}?`;
+
+export const needsForce = (areas: readonly AlarmArea[]): boolean => areas.some((a) => a.state === 'notReady');
+
+/** What would be left out by setting these areas anyway: the inputs not closed, or else the panel's own words. */
+export function obstacles(areas: readonly AlarmArea[], inputs: readonly AlarmInput[]): string[] {
+  const open = inputs.filter((i) => i.state !== 'closed' && !i.omitted && i.areas.some((id) => areas.some((a) => a.id === id)));
+  return open.length > 0 ? open.map((i) => i.name) : [...new Set(areas.flatMap((a) => a.faults))];
+}
+
+/** Each says whether the command went out, and never that it worked when the panel has not said so. */
+export function describeOutcome(outcome: AreasOutcome, action: AreasAction): string {
+  switch (outcome) {
+    case 'done':
+      return action === 'set' ? 'La centrale ha accettato: resta sulla pagina finché leggi «Inserita»' : 'Disinserimento confermato dalla centrale';
+    case 'already':
+      return 'Era già così: nessun comando inviato';
+    case 'notReady':
+      return "C'è qualcosa di aperto: nessun comando inviato";
+    case 'blocked':
+      return 'La centrale dice che ora non si può inserire: nessun comando inviato';
+    case 'refused':
+      return 'La centrale non ha inserito tutte le aree: controlla lo stato di ognuna';
+    case 'unconfirmed':
+      return 'La centrale non ha confermato, ma il comando può aver avuto effetto: controlla lo stato prima di riprovare';
+  }
+}
 
 const clock = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long' });

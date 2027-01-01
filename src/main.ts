@@ -31,6 +31,7 @@ import { PresenceQuestion } from './control/presence-question.ts';
 import { OutletGuard } from './control/outlet-guard.ts';
 import { HomeLights } from './control/lights.ts';
 import { RadiatorController } from './control/radiator.ts';
+import { AlarmControl } from './control/alarm.ts';
 import { HomeShutters } from './control/shutters.ts';
 import { HomeAlarm } from './pyronix/alarm.ts';
 import { TahomaWatch } from './tahoma/watch.ts';
@@ -127,8 +128,9 @@ const radiatorMotion =
 const lights = config.hue ? new HomeLights(config.hue, config.lightsControl, log) : undefined;
 // The RTS shutters of a TaHoma, next to them: moved only with TAHOMA_SHUTTERS_CONTROL=on.
 const shutters = config.tahoma ? new HomeShutters(db, config.tahoma, config.shuttersControl, log) : undefined;
-// The alarm, read through PyronixCloud when a person asks.
+// The alarm, read through PyronixCloud when a person asks; its areas are set and unset only with PYRONIX_AREAS_CONTROL=on.
 const alarm = config.pyronix ? new HomeAlarm(config.pyronix, log) : undefined;
+const alarmControl = alarm && config.alarmAreasControl ? new AlarmControl(alarm, log) : undefined;
 
 const jobs = new Jobs({
   db,
@@ -206,6 +208,7 @@ const server = createWebServer({
   ...(lights ? { lights } : {}),
   ...(shutters ? { shutters } : {}),
   ...(alarm ? { alarm, alarmWithoutLogin: isFakePyronix(config.pyronix!.url) } : {}),
+  ...(alarmControl ? { alarmControl } : {}),
   ...(away ? { away } : {}),
   ...(question ? { question } : {}),
 });
@@ -246,7 +249,7 @@ server.listen(config.httpPort, () =>
     radiatorControl: radiatorControl ? (radiatorControl.getSettings().enabled ? 'on' : 'off in the dashboard') : 'off',
     lights: lights ? (lights.control ? 'hue, control on' : 'hue, shown only') : 'off',
     shutters: shutters ? (shutters.control ? 'tahoma, control on' : 'tahoma, listed only') : 'off',
-    alarm: alarm ? 'pyronix, read only' : 'off',
+    alarm: alarm ? (alarmControl ? 'pyronix, areas control on' : 'pyronix, read only') : 'off',
     awaySwitch: away ? `outlet ${config.strip!.awayOutlet}` : 'none',
     presenceQuestion: Boolean(question),
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',

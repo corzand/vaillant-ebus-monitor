@@ -99,6 +99,7 @@ if (process.env['PYRONIX_SYSTEM_ID'] === undefined) {
   process.env['PYRONIX_SYSTEM_ID'] = fakePyronix.systemId;
   process.env['PYRONIX_APP_PASSWORD'] = fakePyronix.appPassword;
   process.env['PYRONIX_USER_CODE'] = fakePyronix.userCode;
+  process.env['PYRONIX_AREAS_CONTROL'] ??= 'on';
 }
 const dbPath = process.env['DB_PATH'];
 
@@ -310,6 +311,8 @@ async function startFakePlug(): Promise<void> {
   await fakeShelly.start(FAKE_SHELLY_PORT);
   await fakeHue.start(FAKE_HUE_PORT);
   await fakeTahoma.start(FAKE_TAHOMA_PORT);
+  fakePyronix.mayUnset.push(1);
+  fakePyronix.exitMs = 10_000;
   await fakePyronix.start(FAKE_PYRONIX_PORT);
   setInterval(() => fakePyronix.move(1, fakePyronix.inputs[1]!.V === 0 ? 1 : 0), 20_000).unref();
   console.log(`Fake Hue bridge on 127.0.0.1:${FAKE_HUE_PORT}`);

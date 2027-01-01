@@ -125,6 +125,11 @@ export interface Config {
    */
   pyronix: PyronixConfig | undefined;
   /**
+   * PYRONIX_AREAS_CONTROL=on: the dashboard may set and unset the alarm's areas (src/control/alarm.ts), only when
+   * a person asks. Needs PYRONIX_*.
+   */
+  alarmAreasControl: boolean;
+  /**
    * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
    * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
    * Unset = not recognised.
@@ -202,6 +207,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     tahoma: tahomaConfig(env),
     shuttersControl: shuttersControl(env),
     pyronix: pyronixConfig(env),
+    alarmAreasControl: alarmAreasControl(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
     resident: residentConfig(env),
@@ -445,6 +451,12 @@ function tahomaConfig(env: NodeJS.ProcessEnv): TahomaConfig | undefined {
 function shuttersControl(env: NodeJS.ProcessEnv): boolean {
   if (env['TAHOMA_SHUTTERS_CONTROL'] !== 'on') return false;
   if (!env['TAHOMA_HOST']) throw new Error('TAHOMA_SHUTTERS_CONTROL=on needs TAHOMA_HOST and TAHOMA_TOKEN');
+  return true;
+}
+
+function alarmAreasControl(env: NodeJS.ProcessEnv): boolean {
+  if (env['PYRONIX_AREAS_CONTROL'] !== 'on') return false;
+  if (!env['PYRONIX_SYSTEM_ID']) throw new Error('PYRONIX_AREAS_CONTROL=on needs PYRONIX_SYSTEM_ID, PYRONIX_APP_PASSWORD and PYRONIX_USER_CODE');
   return true;
 }
 
