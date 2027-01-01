@@ -31,6 +31,8 @@ import { PresenceQuestion } from './control/presence-question.ts';
 import { OutletGuard } from './control/outlet-guard.ts';
 import { HomeLights } from './control/lights.ts';
 import { RadiatorController } from './control/radiator.ts';
+import { HomeShutters } from './control/shutters.ts';
+import { TahomaWatch } from './tahoma/watch.ts';
 import { RecircController } from './control/recirc.ts';
 import { lastMotion, storeMotion } from './recirc/store.ts';
 import { readShelly } from './shelly/meter.ts';
@@ -122,6 +124,8 @@ const radiatorMotion =
 
 // The home's lights, in the dashboard: shown with the Hue bridge, switched only with HUE_LIGHTS_CONTROL=on.
 const lights = config.hue ? new HomeLights(config.hue, config.lightsControl, log) : undefined;
+// The RTS shutters of a TaHoma, next to them: moved only with TAHOMA_SHUTTERS_CONTROL=on.
+const shutters = config.tahoma ? new HomeShutters(db, config.tahoma, config.shuttersControl, log) : undefined;
 
 const jobs = new Jobs({
   db,
@@ -138,6 +142,7 @@ const jobs = new Jobs({
   ...(tariff ? { tariff } : {}),
   plugs: Object.values(plugs),
   ...(bathTemp ? { bathTemp } : {}),
+  ...(config.tahoma ? { tahomaWatch: new TahomaWatch(db, config.tahoma, notifier, log) } : {}),
   ...(plugs.recirc ? { recircAlert: new RecircAlert(db, notifier, log) } : {}),
   ...(config.dhwOutletGuard && strip && plugs.dhw ? { outletGuard: new OutletGuard({ db, reader: plugs.dhw, strip, notifier, log }) } : {}),
   ...(config.clockSync.enabled
@@ -196,6 +201,7 @@ const server = createWebServer({
   ...(recircControl ? { recircControl } : {}),
   ...(radiatorControl ? { radiatorControl } : {}),
   ...(lights ? { lights } : {}),
+  ...(shutters ? { shutters } : {}),
   ...(away ? { away } : {}),
   ...(question ? { question } : {}),
 });
@@ -235,6 +241,7 @@ server.listen(config.httpPort, () =>
     bathTemp: config.hue ? 'hue' : 'off',
     radiatorControl: radiatorControl ? (radiatorControl.getSettings().enabled ? 'on' : 'off in the dashboard') : 'off',
     lights: lights ? (lights.control ? 'hue, control on' : 'hue, shown only') : 'off',
+    shutters: shutters ? (shutters.control ? 'tahoma, control on' : 'tahoma, listed only') : 'off',
     awaySwitch: away ? `outlet ${config.strip!.awayOutlet}` : 'none',
     presenceQuestion: Boolean(question),
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',

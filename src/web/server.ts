@@ -30,6 +30,8 @@ import { bathTemps, type HueTemperature } from '../hue/temperature.ts';
 import type { RecircInputs } from '../recirc/inputs.ts';
 import { parseLightCommand, type HomeLights } from '../control/lights.ts';
 import type { RadiatorController } from '../control/radiator.ts';
+import { parseShutterCommand, type HomeShutters } from '../control/shutters.ts';
+import { TahomaError } from '../tahoma/client.ts';
 import type { RecircController } from '../control/recirc.ts';
 import type { AwaySwitch } from '../control/away.ts';
 import type { PresenceQuestion } from '../control/presence-question.ts';
@@ -84,6 +86,8 @@ export interface WebDeps {
   radiatorControl?: RadiatorController;
   /** The lights of the Hue bridge, shown and (HUE_LIGHTS_CONTROL=on) switched; unset = no bridge. */
   lights?: HomeLights;
+  /** The RTS shutters of a TaHoma, listed and (TAHOMA_SHUTTERS_CONTROL=on) moved; unset = no TaHoma. */
+  shutters?: HomeShutters;
 }
 
 /** Above this span, series come from the hourly aggregates (keeps charts fast on the phone and the Pi). */
@@ -129,7 +133,7 @@ const CONTENT_TYPES: Record<string, string> = {
 /**
  * Dashboard and JSON API. Nothing here writes to the bus. `POST /api/notes` writes a note into the
  * app's own database; the commands (`readCommand`) are the settings of the two routines, "heat now" on
- * the radiator, the lights and the watch's few, each carried out by its controller within its own limits.
+ * the radiator, the lights, the shutters and the watch's few, each carried out by its controller within its own limits.
  */
 export function createWebServer(deps: WebDeps): Server {
   const processKeys = new Set(metricsOf(deps.catalog, 'process').map(([k]) => k));
@@ -280,7 +284,7 @@ export function createWebServer(deps: WebDeps): Server {
     'GET /api/lights': async () => {
       const { lights } = deps;
       if (!lights) return { available: false, control: false, rooms: [] };
-      return { available: true, control: lights.control, rooms: await bridgeAnswer(deps, lights.rooms()) };
+      return { available: true, control: lights.control, rooms: await homeAnswer(deps, lights.rooms(), HUE_SILENT) };
     },
     // One command of a person to a light, a room or a scene: see parseLightCommand.
     'POST /api/lights': async (req) => {
@@ -288,9 +292,25 @@ export function createWebServer(deps: WebDeps): Server {
       if (!lights?.control) throw new HttpError(404, 'Comandi delle luci non attivi (HUE_LIGHTS_CONTROL)');
       const command = parseLightCommand(await readCommand(req));
       if (!command) throw new HttpError(400, 'Comando non valido');
-      const result = await bridgeAnswer(deps, lights.run(command));
+      const result = await homeAnswer(deps, lights.run(command), HUE_SILENT);
       if (result === 'unknown') throw new HttpError(404, 'Luce, stanza o scena non trovata nel Bridge Hue');
       return { result };
+    },
+    // The RTS shutters, each with the last command the app sent: they never say where they are.
+    'GET /api/shutters': async () => {
+      const { shutters } = deps;
+      if (!shutters) return { available: false, control: false, shutters: [] };
+      return { available: true, control: shutters.control, shutters: await homeAnswer(deps, shutters.list(nowSec()), tahomaSilent) };
+    },
+    // One command of a person to one shutter: see parseShutterCommand.
+    'POST /api/shutters': async (req) => {
+      const { shutters } = deps;
+      if (!shutters?.control) throw new HttpError(404, 'Comandi delle persiane non attivi (TAHOMA_SHUTTERS_CONTROL)');
+      const command = parseShutterCommand(await readCommand(req));
+      if (!command) throw new HttpError(400, 'Comando non valido');
+      const last = await homeAnswer(deps, shutters.run(command, nowSec()), tahomaSilent);
+      if (!last) throw new HttpError(404, 'Persiana non trovata nel TaHoma');
+      return { last };
     },
     // The recirculation routine: its settings and state, for the dashboard.
     'GET /api/recirc': () => {
@@ -603,20 +623,25 @@ function requireRadiatorControl(deps: WebDeps): RadiatorController {
   return deps.radiatorControl;
 }
 
-/** What the Hue bridge answers, or a 502: the page says so, and the log why. */
-async function bridgeAnswer<T>(deps: WebDeps, work: Promise<T>): Promise<T> {
+const HUE_SILENT = (): string => 'Il Bridge Hue non risponde';
+const tahomaSilent = (err: unknown): string =>
+  err instanceof TahomaError && err.kind === 'token' ? "Il TaHoma non accetta più il token: va rigenerato nell'app TaHoma" : err instanceof TahomaError && err.kind === 'refused' ? 'Il TaHoma non ha accettato la richiesta' : 'Il TaHoma non risponde';
+
+/** What a box of the home (Hue bridge, TaHoma) answers, or a 502: the page says what is wrong, and the log why. */
+async function homeAnswer<T>(deps: WebDeps, work: Promise<T>, say: (err: unknown) => string): Promise<T> {
   try {
     return await work;
   } catch (err) {
-    deps.log('warn', 'hue bridge: lights not read or not switched', { error: (err as Error).message });
-    throw new HttpError(502, 'Il Bridge Hue non risponde');
+    const message = say(err);
+    deps.log('warn', 'home device not read or not switched', { message, error: (err as Error).message });
+    throw new HttpError(502, message);
   }
 }
 
 /**
- * The body of a request that changes what the app does (the routines, the lights): JSON from the
+ * The body of a request that changes what the app does (the routines, the lights, the shutters): JSON from the
  * dashboard itself. A page of another site can send a form or a beacon (text/plain) without asking,
- * not a JSON request: so that one cannot turn a routine or a light on or off.
+ * not a JSON request: so that one cannot switch or move anything in the home.
  */
 async function readCommand(req: IncomingMessage): Promise<unknown> {
   if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'Serve una richiesta JSON');

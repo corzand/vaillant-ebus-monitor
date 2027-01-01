@@ -28,6 +28,7 @@ import { runAnalysis, runRetention, type LowRegimeEvent } from './analysis.ts';
 import { runHourlyAggregation } from './hourly.ts';
 import { formatOffersMail, scanOffers, storeScan } from '../offers/scan.ts';
 import { fetchAreraMonths, storeRegulatedMonths, type TariffSource } from '../tariff/arera.ts';
+import type { TahomaWatch } from '../tahoma/watch.ts';
 import { dailyAt, everyMinutes, everySeconds, hourlyAt, weeklyAt } from './schedule.ts';
 
 /** Anomalies worth an email as soon as they appear; the others go in the daily report. */
@@ -59,6 +60,8 @@ export interface JobDeps {
   plugs?: readonly PlugReader[];
   /** The bathroom's temperature: present only with the HUE_* settings. */
   bathTemp?: HueTemperature;
+  /** Email when the TaHoma stops answering: present only with its TAHOMA_* settings. */
+  tahomaWatch?: TahomaWatch;
   /** Email when the recirculation pump stays on too long: present only with its plug or outlet. */
   recircAlert?: RecircAlert;
   /** Present only when DHW_OUTLET_GUARD=on. */
@@ -91,6 +94,7 @@ export class Jobs {
       hourlyAt(37, () => void this.solar()),
       everyMinutes(1, 0, () => void this.plugs()),
       everyMinutes(1, 0, () => void this.bathTemp()),
+      everyMinutes(15, 8, () => void this.tahoma()),
       // The recirculation pump runs a few minutes: its start and stop are wanted to the second, not to the minute.
       everySeconds(GLANCE_SEC, () => void this.recircGlance()),
       // New offers mostly start on Tuesday, Thursday or Friday at midnight; the portal's file of the day is out at 01:00.
@@ -247,6 +251,17 @@ export class Jobs {
   async bathTemp(): Promise<void> {
     const now = this.now();
     if (this.d.bathTemp && now !== null) await this.d.bathTemp.tick(now);
+  }
+
+  /** Whether the TaHoma still answers (only with TAHOMA_* settings). */
+  async tahoma(): Promise<void> {
+    const now = this.now();
+    if (!this.d.tahomaWatch || now === null) return;
+    try {
+      await this.d.tahomaWatch.check(now);
+    } catch (err) {
+      this.d.log('error', 'tahoma check failed', { error: (err as Error).message });
+    }
   }
 
   async recircGlance(): Promise<void> {
