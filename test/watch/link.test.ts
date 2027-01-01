@@ -34,6 +34,12 @@ describe('watch link code', () => {
 describe('watch answer', () => {
   const body = { v: 1, at: '15:07', rows: [{ label: 'Esterna', value: '5,3 °C', tone: 'off' }] };
 
+  it('takes the question for the notification, and when to look again', () => {
+    const notice = { id: '1', title: 'Siete in casa?', text: 'Nessun movimento' };
+    const answer = answerOf({ status: 200, body: { ...body, notice, checkSec: 60 } });
+    assert.deepEqual(answer, { at: '15:07', rows: body.rows, notice, checkSec: 60 });
+  });
+
   it('takes the rows, parsed or as text', () => {
     const expected = { at: '15:07', rows: body.rows };
     assert.deepEqual(answerOf({ status: 200, body }), expected);

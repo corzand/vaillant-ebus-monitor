@@ -39,7 +39,7 @@ const overview = (over: Partial<OverviewAnswer> = {}): OverviewAnswer =>
 const EXTRAS: WatchExtras = {
   recirc: { enabled: true, running: false, byWatch: false, pipeTemp: 31.24, stuck: false, request: { block: null, waitSec: 0 } },
   radiator: { running: false, boostUntil: null, target: 21.5, block: null, offTs: null },
-  away: { outSince: null },
+  away: { outSince: null, asked: null },
   bathTemp: 21.31,
 };
 const row = (o: OverviewAnswer, label: string, extras = EXTRAS) => watchAnswer(o, extras).rows.find((r) => r.label === label);
@@ -140,10 +140,27 @@ describe('watch rows', () => {
   });
 
   it('says who is at home, and since when they are out', () => {
-    const out = (since: number) => row(overview(), 'Presenza', { ...EXTRAS, away: { outSince: since } })!;
+    const out = (since: number) => row(overview(), 'Presenza', { ...EXTRAS, away: { outSince: since, asked: null } })!;
     assert.deepEqual(out(NOW - 3600), { label: 'Presenza', value: 'Fuori casa', detail: 'dalle 14:07', tone: 'off', button: { command: 'back_home', label: 'Siamo tornati', tone: 'plain', busy: 'Segno che siete in casa…' } });
     assert.equal(out(NOW - 86_400).detail, 'dal 09/12, 15:07');
     assert.equal(row(overview(), 'Presenza', { ...EXTRAS, away: null }), undefined);
+  });
+
+  it('puts a question before everything but the problems, with its two answers', () => {
+    const answer = (lastSeen: number | null) => watchAnswer(overview({ problems: [{ kind: 'clock' }] }), { ...EXTRAS, away: { outSince: null, asked: { ts: NOW - 60, lastSeen }, checkSec: 60 } });
+    const { rows, notice, checkSec } = answer(NOW - 3700);
+    assert.deepEqual([notice, checkSec], [{ id: String(NOW - 60), title: 'Siete in casa?', text: 'Il termosifone scalda il bagno: nessun movimento dalle 14:05.' }, 60]);
+    assert.deepEqual(rows.slice(0, 3).map((r) => [r.label, r.value, r.button?.command, r.button?.label]), [
+      ['Attenzione', '1 avviso', undefined, undefined],
+      ['Domanda', 'Siete in casa?', 'back_home', 'Siamo in casa'],
+      ['Presenza', 'In casa', 'going_out', 'Siamo fuori'],
+    ]);
+    assert.equal(rows[1]!.detail, 'nessun movimento dalle 14:05');
+    assert.equal(answer(null).rows[1]!.detail, 'nessun movimento in bagno');
+    // Nothing asked: when to look again, and nothing to show. No questions in this home: neither.
+    const without = (checkSec?: number) => Object.keys(watchAnswer(overview(), { ...EXTRAS, away: { outSince: null, asked: null, checkSec } })).filter((k) => k === 'notice' || k === 'checkSec');
+    assert.deepEqual([without(900), without()], [['checkSec'], []]);
+    assert.equal(rows.filter((r) => r.label === 'Presenza').length, 1);
   });
 
   it('tells how each command went', () => {
@@ -197,6 +214,7 @@ describe('/api/watch', () => {
   let base: string;
   let control: RecircController;
   let radiator: RadiatorController;
+  let question: { ts: number; lastSeen: number | null } | null = null;
   /** What was switched: the pump, the radiator and the "away" outlet. */
   const commands: string[] = [];
   let awayOn: boolean | null = false;
@@ -258,6 +276,7 @@ describe('/api/watch', () => {
       recircControl: control,
       radiatorControl: radiator,
       away,
+      question: { pending: () => question, checkSec: () => 900 },
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -353,6 +372,14 @@ describe('/api/watch', () => {
     const back = await give('back_home');
     assert.deepEqual([back.outcome.done, rowOf(back, 'Presenza').value], [true, 'In casa']);
     assert.deepEqual(commands, ['away true', 'radiator false', 'away false']);
+  });
+
+  it('shows the question while it waits', async () => {
+    const first = async () => ((await (await ask('/api/watch', 'watch.token')).json()) as any).rows[0];
+    assert.notEqual((await first()).value, 'Siete in casa?');
+    question = { ts: 0, lastSeen: 0 };
+    assert.equal((await first()).value, 'Siete in casa?');
+    question = null;
   });
 
   it('refuses a command for what is not there', async () => {

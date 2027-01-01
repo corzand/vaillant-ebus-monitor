@@ -63,8 +63,11 @@ export class AwaySwitch {
    */
   async set(out: boolean, now: UnixSeconds): Promise<void> {
     if (!out) {
+      // At home already, and the switch off: a person only says they are there.
+      if (this.stored.onSince === null && this.d.strip.awayOn() === false) return this.save({ ...this.stored, backTs: now });
       if (await this.d.strip.turnOffAway(now)) throw new Error('away switch still on after the command');
       if (this.stored.onSince !== null) this.back(now, 'watch');
+      else this.save({ ...this.stored, backTs: now });
       return;
     }
     if (this.outSince() !== null) return;

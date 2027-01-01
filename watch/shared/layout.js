@@ -12,7 +12,7 @@
 /** @typedef {import('./link.js').Button} Button */
 /**
  * What a button does (page/index.js): `command` gives `button`, asking first when it says so; `none`: grey, nothing.
- * @typedef {'refresh' | 'command' | 'confirm' | 'cancel' | 'none'} Press
+ * @typedef {'refresh' | 'command' | 'confirm' | 'cancel' | 'notices' | 'none'} Press
  */
 /** @typedef {Box & { kind: 'button', press: Press, button?: Button, text: string, size: number, radius: number, textColor: number, color: number, pressed: number }} ButtonItem */
 /** @typedef {Box & { kind: 'end' }} EndItem An empty line that keeps the last item off the edge. */
@@ -20,8 +20,8 @@
 /** @typedef {import('./link.js').Row} Row */
 /**
  * `button` stands above the rows; `message` has a `tone` (default: a warning); `asking`: the command to
- * confirm, alone on the screen.
- * @typedef {{ at?: string | undefined, rows?: Row[] | undefined, button?: Button | undefined, message?: string | undefined, tone?: string | undefined, asking?: Button | null, busy: boolean }} View
+ * confirm, alone on the screen; `notices`: whether the notifications are on, undefined where there are none.
+ * @typedef {{ at?: string | undefined, rows?: Row[] | undefined, button?: Button | undefined, message?: string | undefined, tone?: string | undefined, asking?: Button | null, notices?: boolean | undefined, busy: boolean }} View
  */
 
 export const COLORS = { background: 0x000000, card: 0x1b242c, soft: 0xb4c2cc, strong: 0xf2f6fa, faint: 0x8796a1 }
@@ -131,6 +131,11 @@ export function layout(screen, view, measure) {
   y += px(8)
   items.push(button('refresh', view.busy ? 'Attendi…' : 'Aggiorna', y, 0.56))
   y += px(76)
+  if (view.notices !== undefined) {
+    y += px(14)
+    items.push(button('notices', view.notices ? 'Spegni notifiche' : 'Attiva notifiche', y, 0.64))
+    y += px(76)
+  }
   items.push({ kind: 'end', x: 0, y, w: width, h: Math.round(height * (round ? 0.14 : 0.05)) })
   return items
 }

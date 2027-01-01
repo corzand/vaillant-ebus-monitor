@@ -43,6 +43,15 @@ Un pulsante che non si può usare resta al suo posto, grigio, con il motivo sott
 
 **Usciamo / Siamo tornati** ([`src/control/away.ts`](../src/control/away.ts)) usa la stessa presa vuota dell'assistente vocale (`TUYA_STRIP_AWAY_OUTLET`), quindi i due non si contraddicono. «Usciamo» spegne il termosifone; «Siamo tornati» vale come presenza, e di sera lo fa partire prima che qualcuno entri in bagno.
 
+**Siete in casa?** ([`src/control/presence-question.ts`](../src/control/presence-question.ts)): con `PRESENCE_QUESTION=on`, se il termosifone sta scaldando e nessuno entra in bagno da un'ora, l'orologio lo chiede con una notifica, anche ad app chiusa. La stessa domanda è in cima a «Casa». Le risposte sono due:
+
+- «Siamo in casa» vale come presenza: il bagno resta caldo anche se nessuno ci entra;
+- «Siamo fuori» è come «Usciamo».
+
+La domanda arriva al più una volta per fascia, sparisce se qualcuno entra in bagno, e senza risposta non cambia niente.
+
+Le notifiche si accendono dall'orologio, con «Attiva notifiche» in fondo a «Casa», che chiede i permessi. Il Pi non può svegliare l'orologio: è un servizio dell'app ([`watch/app-service/notices.js`](../watch/app-service/notices.js)) a chiedere, passando dal telefono. Il Pi gli dice ogni volta quando ricontrollare, perché sa quando può nascere una domanda: poche volte al giorno, più spesso solo mentre una domanda aspetta. Una risposta è confermata da una seconda notifica; «Risposta non confermata» vuol dire che il telefono non ha avuto l'esito da casa. Servono il telefono vicino e Zepp in esecuzione. Zepp OS tiene in funzione un solo servizio di questo tipo alla volta: se un'altra app prende il suo posto, riparte aprendo «Casa».
+
 ## Accesso
 
 L'orologio ha un'applicazione Cloudflare Access tutta sua, sul percorso `/api/watch` della dashboard, e un token di servizio che vale solo lì. Il limite c'è due volte: in Cloudflare, per il percorso, e nell'app sul Pi, che con quel token risponde solo a `GET` e `POST /api/watch`. Chi avesse il token potrebbe quindi leggere quelle righe, compreso se siete fuori casa, e dare i comandi qui sopra, nient'altro.

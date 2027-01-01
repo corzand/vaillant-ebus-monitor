@@ -59,6 +59,15 @@ describe('watch layout', () => {
     assert.deepEqual([button(true).text, button(false).text], ['Attendi…', 'Aggiorna']);
   });
 
+  it('offers the notifications at the bottom, only where home has questions', () => {
+    const last = (notices?: boolean) => layout(ROUND, { at: '15:07', rows: ROWS, notices, busy: false }, measure).filter((i) => i.kind === 'button').map((b) => [b.text, b.press]);
+    assert.deepEqual(last(), [['Aggiorna', 'refresh']]);
+    assert.deepEqual(last(false), [['Aggiorna', 'refresh'], ['Attiva notifiche', 'notices']]);
+    assert.deepEqual(last(true).at(-1), ['Spegni notifiche', 'notices']);
+    const [refresh, notices, end] = layout(ROUND, { rows: ROWS, notices: true, busy: false }, measure).slice(-3) as [Item, Item, Item];
+    assert.ok(notices.y > refresh.y + refresh.h && end.y >= notices.y + notices.h);
+  });
+
   const HOT = { command: 'hot_water', label: 'Acqua calda adesso', tone: 'go', confirm: 'Accendo la pompa del ricircolo?', yes: 'Accendi', busy: 'Accendo la pompa…' };
   const HEAT = { command: 'radiator', label: 'Scalda 30 min', tone: 'go', confirm: 'Scaldo il bagno per 30 minuti?', yes: 'Scalda', busy: 'Accendo il termosifone…' };
   const WITH = [...ROWS, { label: 'Bagno', value: '19,1 °C', detail: 'termosifone fermo', tone: 'off', button: HEAT }];
