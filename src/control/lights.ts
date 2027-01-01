@@ -5,10 +5,10 @@ import { readRooms, type Light, type Room } from '../hue/lights.ts';
 import type { Logger } from '../log.ts';
 
 /**
- * The Hue lights, switched from the dashboard (HUE_LIGHTS_CONTROL=on): a light or a room on, off or to a
- * brightness, and a scene of the Hue app. Only when a person asks: nothing here runs by itself. This is the
- * only code that sends anything but a GET to the bridge, and only the bodies of `requestsFor`: names, rooms,
- * scenes, switches and automations of the Hue app are never changed.
+ * The Hue lights, switched from the dashboard and the watch (HUE_LIGHTS_CONTROL=on): a light or a room on,
+ * off or to a brightness, and a scene of the Hue app. Only when a person asks: nothing here runs by itself.
+ * This is the only code that sends anything but a GET to the bridge, and only the bodies of `requestsFor`:
+ * names, rooms, scenes, switches and automations of the Hue app are never changed.
  */
 
 export type LightCommand =

@@ -131,6 +131,40 @@ describe('watch layout', () => {
     assert.equal(of('from a newer server'), of('plain'));
   });
 
+  const quick = (command: string, label: string, tone = 'plain', off?: string) => ({ command, label, tone, quick: true, ...(off ? { off } : {}) });
+  const SHUTTER = { title: 'Portafinestra camera', detail: 'ultimo: chiudi, 18:12', tone: 'off', buttons: [quick('s:1:open', 'Apri'), quick('s:1:stop', 'Ferma', 'stop'), quick('s:1:close', 'Chiudi')] };
+  const LAMP = { title: 'Soggiorno', detail: 'tutte spente', tone: 'off', buttons: [quick('r:1:on', 'Accendi', 'go')] };
+
+  for (const [name, screen] of [['round', ROUND], ['square', SQUARE]] as const) {
+    it(`puts the buttons of a row side by side in its card, on the ${name} screen`, () => {
+      const items = layout(screen, { at: '18:12', title: 'Persiane', place: { at: 2, of: 3 }, rows: [SHUTTER, LAMP], busy: false }, measure);
+      const [open, halt, close, on] = buttons(items) as [Item, Item, Item, Item];
+      assert.deepEqual(buttons(items).map((b) => b.text), ['Apri', 'Ferma', 'Chiudi', 'Accendi', 'Aggiorna']);
+      assert.ok(open.y === halt.y && halt.y === close.y && open.x + open.w < halt.x && halt.x + halt.w < close.x);
+      for (const b of buttons(items)) assert.ok(b.text.length * b.size * 0.55 <= b.w, `${b.text}: on one line`);
+      const cards = items.filter((i) => i.kind === 'card');
+      assert.equal(cards.length, 2);
+      for (const [b, card] of [[open, cards[0]!], [close, cards[0]!], [on, cards[1]!]] as const) assert.ok(b.x >= card.x && b.x + b.w <= card.x + card.w && b.y >= card.y && b.y + b.h <= card.y + card.h);
+      assert.ok(texts(items).includes('Persiane · 18:12'));
+      // One dot for each screen, the third lit, inside the round edge.
+      const dots = items.flatMap((i) => (i.kind === 'dot' ? [i] : []));
+      assert.equal(dots.length, 3);
+      assert.ok(dots[0]!.color === dots[1]!.color && dots[1]!.color !== dots[2]!.color);
+      if (screen.round) for (const d of dots) assert.ok(fits(screen, d));
+    });
+  }
+
+  it('shows a quick command on its way in its own button, and leaves the others', () => {
+    const items = buttons(layout(ROUND, { rows: [SHUTTER], pending: ['s:1:close'], busy: false }, measure));
+    assert.deepEqual(items.map((b) => [b.text, b.press]), [['Apri', 'command'], ['Ferma', 'command'], ['…', 'command'], ['Aggiorna', 'refresh']]);
+    const most = buttons(layout(ROUND, { rows: [{ ...LAMP, buttons: [quick('r:1:75', '−'), quick('r:1:100', '+', 'plain', 'Già al massimo')] }], busy: false }, measure));
+    assert.deepEqual(most.slice(0, 2).map((b) => b.press), ['command', 'none']);
+  });
+
+  it('shows no dots for a home with one screen', () => {
+    for (const place of [undefined, { at: 0, of: 1 }]) assert.ok(!layout(ROUND, { rows: ROWS, place, busy: false }, measure).some((i) => i.kind === 'dot'));
+  });
+
   it('offers no command without the home on the screen', () => {
     assert.deepEqual(buttons(layout(ROUND, { button: HOT, busy: false }, measure)).map((b) => b.press), ['refresh']);
   });

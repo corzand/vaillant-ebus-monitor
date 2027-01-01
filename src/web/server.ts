@@ -19,7 +19,8 @@ import { cyclesAnswer } from './cycles.ts';
 import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
 import { overviewAnswer, type OverviewAnswer } from './overview.ts';
 import { isWatchCommand, orLate, runWatchCommand } from './watch-commands.ts';
-import { watchAnswer, type CommandOutcome, type WatchAnswer } from './watch.ts';
+import { lightRows, parseScreenCommand, screenOf, shutterRows, WATCH_SCREENS, type ScreenAnswer, type ScreenCommand, type ScreenRow, type WatchScreen } from './watch-screens.ts';
+import { timeOf, watchAnswer, type CommandOutcome, type WatchAnswer } from './watch.ts';
 import { DHW_DEVICE, plugRows, RADIATOR_DEVICE, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
 import { dhwDays, quarterAverages, radiatorDays, summarizeDhw, summarizeRadiator, summarizeRecirc, type PlugRow } from '../tuya/summary.ts';
 import type { Db } from '../store/db.ts';
@@ -99,6 +100,7 @@ const WATCH_ROUTE = 'GET /api/watch';
 const WATCH_COMMAND = 'POST /api/watch';
 /** The watch waits for a command's outcome this long; the plug may take longer, tried three times. */
 const WATCH_WAIT_MS = 10_000;
+const LIGHT_SETTLE_MS = 400;
 /** The bathroom's temperature (read every minute or so) is not shown on the watch when older than this. */
 const BATH_OLD_SEC = 30 * 60;
 
@@ -154,11 +156,14 @@ export function createWebServer(deps: WebDeps): Server {
     // The first page in one answer: problems, now, today against yesterday at the same time, the last
     // 24 hours, offers, latest events.
     'GET /api/overview': () => overview(deps),
-    // The same, in a few lines ready for the watch, and the watch's few commands (watch-commands.ts). The
-    // watch's token opens these two routes and nothing else.
-    [WATCH_ROUTE]: () => watch(deps),
+    // The same, in a few lines ready for the watch, and the watch's few commands (watch-commands.ts); with
+    // ?screen=, the lights or the shutters and theirs (watch-screens.ts). The watch's token opens these two
+    // routes and nothing else.
+    [WATCH_ROUTE]: (_req, url) => watchScreen(deps, screenOf(url.searchParams.get('screen'))),
     [WATCH_COMMAND]: async (req) => {
       const { command } = ((await readCommand(req)) ?? {}) as { command?: unknown };
+      const screen = parseScreenCommand(command);
+      if (screen) return watchScreen(deps, screen.screen, await runScreenCommand(deps, screen));
       if (!isWatchCommand(command)) throw new HttpError(400, 'Comando sconosciuto');
       const work = runWatchCommand(command, { recirc: deps.recircControl, radiator: deps.radiatorControl, away: deps.away }, nowSec(), deps.log);
       if (!work) throw new HttpError(404, 'Comando non disponibile');
@@ -429,13 +434,48 @@ function sameSecret(given: string, expected: string): boolean {
   return timingSafeEqual(hash(given), hash(expected));
 }
 
+/** The watch's screens of this home: only what may be commanded, the rest would take room for nothing. */
+const watchScreens = ({ lights, shutters }: WebDeps): WatchScreen[] => WATCH_SCREENS.filter((s) => s === 'home' || (s === 'lights' ? lights : shutters)?.control);
+
+/** One screen of the watch. A box that does not answer is a line on its own screen, not an error of the home. */
+async function watchScreen(deps: WebDeps, screen: WatchScreen, outcome?: ScreenAnswer['outcome']): Promise<WatchAnswer | ScreenAnswer> {
+  const screens = watchScreens(deps);
+  if (screen === 'home' || !screens.includes(screen)) return watch(deps);
+  const t = nowSec();
+  const rows = async (): Promise<ScreenRow[]> =>
+    screen === 'lights' ? lightRows(await homeAnswer(deps, deps.lights!.rooms(), HUE_SILENT)) : shutterRows(await homeAnswer(deps, deps.shutters!.list(t), tahomaSilent), t);
+  const silent = (err: unknown): ScreenRow[] => {
+    if (!(err instanceof HttpError)) throw err;
+    return [{ title: 'Nessuna risposta', detail: err.message, tone: 'bad' }];
+  };
+  return { v: 1, at: timeOf(t), screen, screens, title: screen === 'lights' ? 'Luci' : 'Persiane', rows: await rows().catch(silent), ...(outcome ? { outcome } : {}) };
+}
+
+/** A person's command from the watch to a light, a room or a shutter: the dashboard's, through the same controllers. */
+async function runScreenCommand(deps: WebDeps, { screen, command }: ScreenCommand): Promise<NonNullable<ScreenAnswer['outcome']>> {
+  const { lights, shutters } = deps;
+  if (!(screen === 'lights' ? lights : shutters)?.control) throw new HttpError(404, 'Comando non disponibile');
+  const no = (message: string) => ({ done: false, message });
+  try {
+    if (screen === 'shutters') return (await homeAnswer(deps, shutters!.run(command, nowSec()), tahomaSilent)) ? { done: true, message: '' } : no('Persiana non trovata');
+    const result = await homeAnswer(deps, lights!.run(command), HUE_SILENT);
+    // The bridge tells the new state a moment after it took the command.
+    await new Promise((r) => setTimeout(r, LIGHT_SETTLE_MS));
+    return result === 'done' ? { done: true, message: '' } : no(result === 'partly' ? 'Una luce potrebbe non aver risposto' : 'Luce non trovata');
+  } catch (err) {
+    if (err instanceof HttpError) return no(err.message);
+    throw err;
+  }
+}
+
 function watch(deps: WebDeps, outcome?: CommandOutcome): WatchAnswer {
   const t = nowSec();
+  const screens = watchScreens(deps);
   const { recircControl: control, radiatorControl, away } = deps;
   const pump = control?.status(t);
   const radiator = radiatorControl?.status(t);
   const bath = deps.bathTemp?.status();
-  return watchAnswer(
+  const answer = watchAnswer(
     overview(deps),
     {
       recirc: control && pump ? { ...pump, running: pump.running !== null, byWatch: pump.running?.reason === 'watch', request: control.requestState(t) } : null,
@@ -448,6 +488,7 @@ function watch(deps: WebDeps, outcome?: CommandOutcome): WatchAnswer {
     },
     outcome,
   );
+  return screens.length > 1 ? { ...answer, screen: 'home', screens } : answer;
 }
 
 function overview(deps: WebDeps): OverviewAnswer {

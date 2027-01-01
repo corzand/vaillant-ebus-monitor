@@ -8,7 +8,7 @@
 /** @typedef {(text: string, size: number, width: number) => number} Measure Height of a text wrapped in `width`. */
 /** @typedef {{ x: number, y: number, w: number, h: number }} Box */
 /** @typedef {Box & { kind: 'text', text: string, size: number, color: number }} TextItem */
-/** @typedef {Box & { kind: 'card', radius: number, color: number }} CardItem */
+/** `dot`: one for each screen, at the top. @typedef {Box & { kind: 'card' | 'dot', radius: number, color: number }} CardItem */
 /** @typedef {import('./link.js').Button} Button */
 /**
  * What a button does (page/index.js): `command` gives `button`, asking first when it says so; `none`: grey, nothing.
@@ -20,11 +20,12 @@
 /** @typedef {import('./link.js').Row} Row */
 /**
  * `button` stands above the rows; `message` has a `tone` (default: a warning); `asking`: the command to
- * confirm, alone on the screen; `notices`: whether the notifications are on, undefined where there are none.
- * @typedef {{ at?: string | undefined, rows?: Row[] | undefined, button?: Button | undefined, message?: string | undefined, tone?: string | undefined, asking?: Button | null, notices?: boolean | undefined, busy: boolean }} View
+ * confirm, alone on the screen; `notices`: whether the notifications are on, undefined where there are none;
+ * `place`: which of how many screens this is; `pending`: the quick commands on their way.
+ * @typedef {{ title?: string | undefined, place?: { at: number, of: number } | undefined, pending?: string[], at?: string | undefined, rows?: Row[] | undefined, button?: Button | undefined, message?: string | undefined, tone?: string | undefined, asking?: Button | null, notices?: boolean | undefined, busy: boolean }} View
  */
 
-export const COLORS = { background: 0x000000, card: 0x1b242c, soft: 0xb4c2cc, strong: 0xf2f6fa, faint: 0x8796a1 }
+export const COLORS = { background: 0x000000, card: 0x1b242c, soft: 0xb4c2cc, strong: 0xf2f6fa, faint: 0x8796a1, dim: 0x4a565f }
 /** Each tone of a command: at rest and while pressed. An unknown one is plain. */
 const PLAIN = { color: 0x26425a, pressed: 0x3a5f80 }
 /** @type {Record<string, { color: number, pressed: number }>} */
@@ -72,11 +73,21 @@ export function layout(screen, view, measure) {
     ]
   }
 
+  if (view.place && view.place.of > 1) {
+    const dot = px(10)
+    const gap = px(10)
+    let x = Math.round((width - view.place.of * dot - (view.place.of - 1) * gap) / 2)
+    for (let i = 0; i < view.place.of; i++) {
+      items.push({ kind: 'dot', x, y: px(18), w: dot, h: dot, radius: Math.round(dot / 2), color: i === view.place.at ? COLORS.strong : COLORS.dim })
+      x += dot + gap
+    }
+  }
+
   const pad = px(14)
   const inner = { x: side.x + pad, w: side.w - 2 * pad }
 
   let y = Math.round(height * (round ? 0.085 : 0.05))
-  items.push({ kind: 'text', ...centred(Math.round(width * 0.54)), y, h: px(38), text: view.at ? `Casa · ${view.at}` : 'Casa', size: px(28), color: COLORS.soft })
+  items.push({ kind: 'text', ...centred(Math.round(width * 0.54)), y, h: px(38), text: view.at ? `${view.title ?? 'Casa'} · ${view.at}` : view.title ?? 'Casa', size: px(28), color: COLORS.soft })
   y += px(38) + px(12)
 
   if (view.message) {
@@ -114,14 +125,31 @@ export function layout(screen, view, measure) {
       y += h
     }
     y += px(12)
-    line(row.label, px(24), COLORS.soft, px(32))
-    line(row.value, px(42), TONES[row.tone] ?? COLORS.strong, px(54))
+    if (row.title) line(row.title, px(30), TONES[row.tone] ?? COLORS.strong, px(40))
+    else {
+      line(row.label ?? '', px(24), COLORS.soft, px(32))
+      line(row.value ?? '', px(42), TONES[row.tone] ?? COLORS.strong, px(54))
+    }
     if (row.detail) line(row.detail, px(24), COLORS.soft, px(32))
     if (row.button) {
       y += px(8)
       inside.push(command(row.button, y, 0.56))
       y += px(76)
       if (row.button.off) line(row.button.off, px(24), COLORS.soft, px(32))
+    }
+    if (row.buttons && row.buttons.length > 0) {
+      y += px(8)
+      const gap = px(8)
+      const n = row.buttons.length
+      // Alone it is as wide as the other buttons; together they share the card.
+      const w = n === 1 ? Math.round(width * 0.56) : Math.floor((inner.w - (n - 1) * gap) / n)
+      let x = n === 1 ? Math.round((width - w) / 2) : inner.x
+      for (const b of row.buttons) {
+        const sent = view.pending?.includes(b.command)
+        inside.push({ ...command(b, y, 0.56), x, w, size: px(n === 1 ? 28 : 26), ...(sent ? { text: '…' } : {}) })
+        x += w + gap
+      }
+      y += px(76)
     }
     y += px(12)
     items.push({ kind: 'card', ...side, y: top, h: y - top, radius: px(26), color: COLORS.card }, ...inside)
