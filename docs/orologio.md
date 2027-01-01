@@ -1,6 +1,6 @@
 # App per l'orologio (Zepp OS)
 
-Una mini app per gli Amazfit con Zepp OS 4 o successivo, provata in compilazione per schermo tondo (466 px) e quadrato (390 px). Mostra pompa di calore, fotovoltaico, bollitore, tubo dell'acqua calda, bagno, temperatura esterna e gli eventuali avvisi. Dà **pochi comandi**: acqua calda adesso, 30 minuti di termosifone in bagno, e dire che si esce o si è tornati.
+Una mini app per gli Amazfit con Zepp OS 4 o successivo, provata in compilazione per schermo tondo (466 px) e quadrato (390 px). Mostra pompa di calore, fotovoltaico, bollitore, tubo dell'acqua calda, bagno, temperatura esterna e gli eventuali avvisi. Dà **pochi comandi**: acqua calda adesso, 30 minuti di termosifone in bagno, e dire che si esce o si è tornati. Con lo swipe laterale si passa a **luci** e **persiane**, se la dashboard le può comandare.
 
 ## Come funziona
 
@@ -14,7 +14,7 @@ orologio ──Bluetooth──▶ app Zepp sul telefono ──https──▶ Clo
 
 ## Comandi
 
-Un pulsante manda `POST /api/watch` con `{"command":"…"}`. I comandi sono solo quelli elencati in [`src/web/watch-commands.ts`](../src/web/watch-commands.ts), e decide sempre il Pi, che risponde con l'esito e con le righe aggiornate.
+Un pulsante manda `POST /api/watch` con `{"command":"…"}`. I comandi sono solo quelli elencati in [`src/web/watch-commands.ts`](../src/web/watch-commands.ts), più quelli di luci e persiane descritti sotto, e decide sempre il Pi, che risponde con l'esito e con le righe aggiornate.
 
 | Pulsante | Che cosa fa | Conferma |
 |---|---|---|
@@ -43,6 +43,13 @@ Un pulsante che non si può usare resta al suo posto, grigio, con il motivo sott
 
 **Usciamo / Siamo tornati** ([`src/control/away.ts`](../src/control/away.ts)) usa la stessa presa vuota dell'assistente vocale (`TUYA_STRIP_AWAY_OUTLET`), quindi i due non si contraddicono. «Usciamo» spegne il termosifone; «Siamo tornati» vale come presenza, e di sera lo fa partire prima che qualcuno entri in bagno.
 
+**Luci e persiane** ([`src/web/watch-screens.ts`](../src/web/watch-screens.ts)) sono due schermate a parte, che si raggiungono con lo swipe verso sinistra; i pallini in alto dicono dove si è. Compaiono solo con `HUE_LIGHTS_CONTROL=on` e `TAHOMA_SHUTTERS_CONTROL=on`, e passano dagli stessi controlli della dashboard:
+
+- luci: acceso, spento e luminosità (a passi di 25 punti) di una stanza, o di una sola luce dove ce n'è più d'una. Niente scene;
+- persiane: «Apri», «Ferma» e «Chiudi», una persiana alla volta.
+
+Questi comandi partono con un tocco, senza conferma, e la schermata resta dov'è: si può premere «Ferma» subito dopo «Chiudi». Le persiane RTS non dicono dove sono, quindi si legge solo l'ultimo comando dato dall'app.
+
 **Siete in casa?** ([`src/control/presence-question.ts`](../src/control/presence-question.ts)): con `PRESENCE_QUESTION=on`, se il termosifone sta scaldando e nessuno entra in bagno da un'ora, l'orologio lo chiede con una notifica, anche ad app chiusa. La stessa domanda è in cima a «Casa». Le risposte sono due:
 
 - «Siamo in casa» vale come presenza: il bagno resta caldo anche se nessuno ci entra;
@@ -54,7 +61,7 @@ Le notifiche si accendono dall'orologio, con «Attiva notifiche» in fondo a «C
 
 ## Accesso
 
-L'orologio ha un'applicazione Cloudflare Access tutta sua, sul percorso `/api/watch` della dashboard, e un token di servizio che vale solo lì. Il limite c'è due volte: in Cloudflare, per il percorso, e nell'app sul Pi, che con quel token risponde solo a `GET` e `POST /api/watch`. Chi avesse il token potrebbe quindi leggere quelle righe, compreso se siete fuori casa, e dare i comandi qui sopra, nient'altro.
+L'orologio ha un'applicazione Cloudflare Access tutta sua, sul percorso `/api/watch` della dashboard, e un token di servizio che vale solo lì. Il limite c'è due volte: in Cloudflare, per il percorso, e nell'app sul Pi, che con quel token risponde solo a `GET` e `POST /api/watch`. Chi avesse il token potrebbe quindi leggere quelle righe, compreso se siete fuori casa, e dare i comandi qui sopra, **anche aprire le persiane**, nient'altro. Trattalo come una chiave di casa: se è finito dove non doveva, creane uno nuovo e revoca il vecchio.
 
 1. In Zero Trust crea un token di servizio, per esempio `orologio`.
 2. Crea un'applicazione self-hosted con dominio `pdc.example.org` e percorso `api/watch`, con una sola policy di tipo Service Auth che include quel token.

@@ -6,6 +6,7 @@ import type { RadiatorBlock } from '../control/radiator.ts';
 import type { RequestBlock } from '../control/recirc.ts';
 import type { OverviewAnswer, Problem } from './overview.ts';
 import { HEAT_MIN, type CommandResult, type WatchCommand } from './watch-commands.ts';
+import type { WatchScreen } from './watch-screens.ts';
 
 /**
  * `/api/watch`: the home on the wrist, for the Zepp OS app in `watch/`. GET reads; POST gives one of the
@@ -50,6 +51,9 @@ export interface WatchAnswer {
   v: 1;
   /** Time of day of the answer, "14:32". */
   at: string;
+  /** Which screen this is and all there are, in the order of the swipes (watch-screens.ts); absent: it is alone. */
+  screen?: WatchScreen;
+  screens?: WatchScreen[];
   /** Above the rows: hot water. Absent when the app cannot switch the pump. */
   button?: WatchButton;
   rows: WatchRow[];
@@ -118,7 +122,7 @@ const kwh = (v: number) => `${number(v, 1)} kWh`;
 const kw = (v: number) => `${number(v, 2)} kW`;
 
 const clock = new Intl.DateTimeFormat('it-IT', { timeZone: HOME_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const timeOf = (ts: UnixSeconds) => clock.format(new Date(ts * 1000));
+export const timeOf = (ts: UnixSeconds) => clock.format(new Date(ts * 1000));
 const day = new Intl.DateTimeFormat('it-IT', { timeZone: HOME_TIME_ZONE, day: '2-digit', month: '2-digit' });
 
 type Recirc = NonNullable<WatchExtras['recirc']>;

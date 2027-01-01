@@ -3,11 +3,11 @@ import { answerOf, parseLink, requestOf } from '../shared/link'
 import { pack } from '../shared/messages'
 
 /** Runs in the Zepp app on the phone: the watch has no network of its own. */
-async function askHome(service, command) {
+async function askHome(service, command, screen) {
   const link = parseLink(service.settings.getItem('link'))
   if (!link) return { error: "Inserisci il codice nell'app Zepp, impostazioni di Casa" }
   try {
-    return answerOf(await service.fetch({ ...requestOf(link, command), timeout: 15000 }))
+    return answerOf(await service.fetch({ ...requestOf(link, command, screen), timeout: 15000 }))
   } catch (error) {
     service.error('no answer from home: %s', error?.message ?? String(error))
     // A command may have arrived all the same: it is not sent again, the watch is told to look.
@@ -30,7 +30,7 @@ AppSideService(
   BaseSideService({
     onRequest(req, reply) {
       // Only our method: the library's own requests are answered by the library.
-      if (req.method === 'home.read') askHome(this).then((answer) => reply(null, answer))
+      if (req.method === 'home.read') askHome(this, undefined, req.params?.screen).then((answer) => reply(null, answer))
       else if (req.method === 'home.command') askHome(this, String(req.params.command)).then((answer) => reply(null, answer))
     },
 

@@ -24,6 +24,14 @@ describe('watch link code', () => {
     assert.deepEqual(command, { url: read.url, method: 'POST', headers: { ...read.headers, 'Content-Type': 'application/json' }, body: '{"command":"hot_water"}' });
   });
 
+  it('asks for a screen by its name, and takes the ones there are', () => {
+    const link = parseLink(`https://pdc.example.org ${ID} ${SECRET}`)!;
+    assert.equal(requestOf(link, undefined, 'lights').url, 'https://pdc.example.org/api/watch?screen=lights');
+    assert.equal(requestOf(link, 'room:r1:on', 'lights').url, 'https://pdc.example.org/api/watch', 'a command knows its own');
+    const screen = { title: 'Luci', screen: 'lights', screens: ['home', 'lights'] };
+    assert.deepEqual(answerOf({ status: 200, body: { v: 1, at: '15:07', rows: [], ...screen } }), { at: '15:07', rows: [], ...screen });
+  });
+
   it('refuses a code cut short, and an address where the token would travel in the clear', () => {
     for (const code of [undefined, null, '', 'https://pdc.example.org', `https://pdc.example.org ${ID}`, `http://pdc.example.org ${ID} ${SECRET}`, `https://pdc.example.org/x ${ID} ${SECRET}`, `https://pdc.example.org ${SECRET} ${ID}`]) {
       assert.equal(parseLink(code), null, String(code));
