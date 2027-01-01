@@ -175,6 +175,17 @@ describe('electric radiator settings', () => {
     assert.equal(loadConfig({ ...hue, HUE_LIGHTS_CONTROL: 'on' }).lightsControl, true);
     assert.throws(() => loadConfig({ HUE_LIGHTS_CONTROL: 'on' }), /HUE_LIGHTS_CONTROL=on needs/);
   });
+
+  it('moves the shutters only with TAHOMA_SHUTTERS_CONTROL=on, which needs the TaHoma', () => {
+    const tahoma = { TAHOMA_HOST: '10.0.0.8', TAHOMA_TOKEN: 'token' };
+    assert.equal(loadConfig({}).tahoma, undefined);
+    assert.deepEqual(loadConfig(tahoma).tahoma, { host: '10.0.0.8', token: 'token' });
+    assert.deepEqual(loadConfig({ ...tahoma, TAHOMA_HOST: 'http://127.0.0.1:8094' }).tahoma, { host: '127.0.0.1', token: 'token', httpPort: 8094 });
+    assert.deepEqual([loadConfig(tahoma).shuttersControl, loadConfig({ ...tahoma, TAHOMA_SHUTTERS_CONTROL: 'on' }).shuttersControl], [false, true]);
+    assert.throws(() => loadConfig({ TAHOMA_HOST: '10.0.0.8' }), /go together/);
+    assert.throws(() => loadConfig({ ...tahoma, TAHOMA_HOST: '10.0.0.8/x' }), /expected a name/);
+    assert.throws(() => loadConfig({ TAHOMA_SHUTTERS_CONTROL: 'on' }), /TAHOMA_SHUTTERS_CONTROL=on needs/);
+  });
 });
 
 describe('watch access', () => {

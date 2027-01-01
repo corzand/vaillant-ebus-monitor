@@ -13,6 +13,7 @@ import type { StripConfig } from './tuya/strip.ts';
 import type { ShellyConfig } from './shelly/meter.ts';
 import type { HueConfig } from './hue/bridge.ts';
 import type { RecircInputsConfig } from './recirc/inputs.ts';
+import type { TahomaConfig } from './tahoma/client.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
 
 export interface Config {
@@ -110,6 +111,13 @@ export interface Config {
    * only when a person asks. Without it they are only shown. Needs HUE_BRIDGE.
    */
   lightsControl: boolean;
+  /** A Somfy TaHoma's local API (TAHOMA_HOST, TAHOMA_TOKEN): its RTS shutters are listed in the dashboard. */
+  tahoma: TahomaConfig | undefined;
+  /**
+   * TAHOMA_SHUTTERS_CONTROL=on: the dashboard may move the shutters (src/control/shutters.ts), only when a
+   * person asks. Needs TAHOMA_HOST and TAHOMA_TOKEN.
+   */
+  shuttersControl: boolean;
   /**
    * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
    * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
@@ -185,6 +193,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     recircControl: recircControl(env),
     radiatorControl: radiatorControl(env),
     lightsControl: lightsControl(env),
+    tahoma: tahomaConfig(env),
+    shuttersControl: shuttersControl(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
     resident: residentConfig(env),
@@ -411,6 +421,23 @@ function radiatorControl(env: NodeJS.ProcessEnv): boolean {
 function lightsControl(env: NodeJS.ProcessEnv): boolean {
   if (env['HUE_LIGHTS_CONTROL'] !== 'on') return false;
   if (!env['HUE_BRIDGE']) throw new Error('HUE_LIGHTS_CONTROL=on needs HUE_BRIDGE and HUE_KEY');
+  return true;
+}
+
+function tahomaConfig(env: NodeJS.ProcessEnv): TahomaConfig | undefined {
+  const host = env['TAHOMA_HOST'];
+  const token = env['TAHOMA_TOKEN'];
+  if (Boolean(host) !== Boolean(token)) throw new Error('TAHOMA_HOST and TAHOMA_TOKEN go together');
+  if (!host || !token) return undefined;
+  // http://<host>:<port> is for the fake box of the tests and `npm run dev`.
+  const plain = /^http:\/\/([A-Za-z0-9.-]+):(\d+)$/.exec(host);
+  if (!plain && !/^[A-Za-z0-9.-]+$/.test(host)) throw new Error(`TAHOMA_HOST: expected a name or an IP address, got "${host}"`);
+  return plain ? { host: plain[1]!, token, httpPort: Number(plain[2]) } : { host, token };
+}
+
+function shuttersControl(env: NodeJS.ProcessEnv): boolean {
+  if (env['TAHOMA_SHUTTERS_CONTROL'] !== 'on') return false;
+  if (!env['TAHOMA_HOST']) throw new Error('TAHOMA_SHUTTERS_CONTROL=on needs TAHOMA_HOST and TAHOMA_TOKEN');
   return true;
 }
 
