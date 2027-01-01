@@ -49,6 +49,12 @@ export class FakePyronix {
   ];
   readonly outputs = [{ R: 0, N: 'Cancello', T: 'Impulsiva', V: '1', P: 3, S: '0', E: 1 }];
   readonly faults: string[] = [];
+  /** What the user of the code may do. */
+  readonly mayUnset = [0];
+  /** How long an area counts down before it is set. */
+  exitMs = 30;
+  /** What the panel makes of the next command: null = it takes it. */
+  trick: 'silent' | 'drop' | 'cancel' | null = null;
   /** What each session sent to the panel, decrypted: the login, heartbeats, and anything else. */
   readonly sent: Buffer[] = [];
   sessions = 0;
@@ -110,6 +116,40 @@ export class FakePyronix {
     this.current?.say(this.inputDoc([input], 0));
   }
 
+  /** A command: 0x2D sets areas, with 0x80 also if something is open, and 0x2F unsets them. */
+  command(payload: Buffer): void {
+    const [code, count, ...ids] = payload;
+    if (code !== 0x2d && code !== 0x2f) return;
+    const { trick } = this;
+    this.trick = null;
+    if (trick === 'silent') return;
+    if (trick === 'drop') return this.drop();
+    const areas = this.areas.filter((a) => ids.includes(a.R));
+    if (ids.length !== (count! & 0x7f) || areas.length !== ids.length) return;
+    // One document for each area, as a panel may do.
+    for (const area of areas) {
+      const inputs = this.inputs.filter((i) => i.areas.includes(area.R));
+      if (code === 0x2f) {
+        for (const i of inputs) i.B = 0;
+        area.faults = inputs.filter((i) => i.V !== 0).map((i) => `${i.N} Open`);
+        area.V = area.faults.length > 0 ? 5 : 0;
+      } else if (trick === 'cancel') {
+        area.V = 6;
+      } else if (area.V === 0 || area.V === 6 || (area.V === 5 && count! & 0x80)) {
+        for (const i of inputs) if (i.V !== 0) i.B = 1;
+        area.faults = [];
+        area.V = 3;
+        setTimeout(() => {
+          if (area.V !== 3) return;
+          area.V = 1;
+          this.current?.say(this.areaDoc([area], 0));
+        }, this.exitMs).unref();
+      }
+      this.current?.say(this.areaDoc([area], 0));
+      this.current?.say(this.inputDoc(inputs, 0));
+    }
+  }
+
   documents(): object[] {
     return [
       { type: 'panel', Panel: 'X', SiteName: ' ', Areas: 6, Inputs: 66, Outputs: 30, VersionHi: 10, VersionLo: 25, Options: 1 },
@@ -119,7 +159,7 @@ export class FakePyronix {
       { type: 'fault', Faults: this.faults.length, Detail: this.faults.map((I) => ({ I })) },
       this.inputDoc(this.inputs, 1),
       { type: 'output', isnew: 1, Outputs: 1, Detail: this.outputs },
-      { type: 'user', U: 'Casa', SetAreas: { Q: 2, R: [0, 1] }, UnsetAreas: { Q: 1, R: [0] } },
+      { type: 'user', U: 'Casa', SetAreas: { Q: 2, R: [0, 1] }, UnsetAreas: { Q: this.mayUnset.length, R: this.mayUnset } },
     ];
   }
 
@@ -217,7 +257,7 @@ class FakeSession {
       return;
     }
     this.fake.sent.push(body);
-    if (this.loggedIn) return;
+    if (this.loggedIn) return this.fake.command(body);
     if (body.toString() !== `,${this.fake.userCode}\n`) return this.frame('e', Buffer.alloc(0));
     this.loggedIn = true;
     // The cloud does not keep frames and messages together: two in one, and one cut in two.

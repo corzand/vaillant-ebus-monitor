@@ -5,9 +5,10 @@ import { PanelLink } from './link.ts';
 import { PyronixError, type PyronixConfig, type PyronixFailure } from './protocol.ts';
 
 /**
- * The home's alarm, read through PyronixCloud. The panel takes one session at a time, and the phone's app needs
+ * The home's alarm through PyronixCloud. The panel takes one session at a time, and the phone's app needs
  * it too: this connects only when a person asks, and lets go as soon as nobody is looking. What the panel said
- * stays in memory, never in the database, which is copied to a bucket.
+ * stays in memory, never in the database, which is copied to a bucket. By itself it only reads: the commands are
+ * made in src/control/alarm.ts.
  */
 
 export interface AlarmTimes {
@@ -49,6 +50,8 @@ export class HomeAlarm {
   private tries = 0;
   private retry: NodeJS.Timeout | null = null;
   private watch: NodeJS.Timeout | null = null;
+  /** The command under way: told of each change, and with null that the session is over. */
+  private waiting: ((panel: PanelView | null) => void) | null = null;
 
   constructor(config: PyronixConfig, log: Logger, times: Partial<AlarmTimes> = {}) {
     this.config = config;
@@ -74,6 +77,33 @@ export class HomeAlarm {
     return this.look();
   }
 
+  /** The panel as it is now, for who is about to send it a command; null = not connected. */
+  livePanel(): PanelView | null {
+    return this.live ? this.panel : null;
+  }
+
+  /**
+   * Sends the panel a person's command, only from src/control/alarm.ts, and waits for what `outcome` makes of what
+   * the panel says next. It goes out once, whatever happens: `unconfirmed` = it may have taken effect.
+   */
+  async command<T>(payload: Buffer, outcome: (panel: PanelView) => T | null, waitSec: number): Promise<T | 'unconfirmed' | 'notSent'> {
+    if (this.waiting || !this.link?.send(payload)) return 'notSent';
+    this.pressedTs = now();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await new Promise((resolve) => {
+        timer = setTimeout(() => resolve('unconfirmed'), waitSec * 1000);
+        this.waiting = (panel) => {
+          const result = panel ? outcome(panel) : 'unconfirmed';
+          if (result !== null) resolve(result);
+        };
+      });
+    } finally {
+      clearTimeout(timer);
+      this.waiting = null;
+    }
+  }
+
   /** Lets the phone's app in. */
   close(): void {
     if (this.retry) clearTimeout(this.retry);
@@ -93,6 +123,7 @@ export class HomeAlarm {
         this.tries = 0;
         this.panel = panel;
         this.readTs = now();
+        this.waiting?.(panel);
       },
       end: (error) => this.ended(error),
     });
@@ -102,6 +133,7 @@ export class HomeAlarm {
     if (this.live) this.readTs = now();
     this.link = null;
     this.live = false;
+    this.waiting?.(null);
     if (!error) return;
     this.log('warn', 'alarm panel not connected', { error: error.message });
     this.failure = error.kind;
@@ -114,8 +146,9 @@ export class HomeAlarm {
     }
   }
 
+  /** Somebody is looking, or a command has not had its answer. */
   private wanted(): boolean {
-    return now() - this.lookedTs < this.times.lookSec && now() - this.pressedTs < this.times.liveSec;
+    return this.waiting !== null || (now() - this.lookedTs < this.times.lookSec && now() - this.pressedTs < this.times.liveSec);
   }
 
   private check(): void {

@@ -10,7 +10,7 @@ import { cloudFailure, cloudMessage, cloudReply, FrameBuffer, FrameCodec, Handsh
 const LOGIN_MS = 45_000;
 /** The cloud sends a sign of life every 51 s or so. */
 const SILENCE_MS = 130_000;
-/** The heartbeat, the only thing this sends to a panel besides the login and the goodbye: the app only reads. */
+/** The heartbeat: with the login and the goodbye, all that this sends to a panel by itself. */
 const HEARTBEAT = Buffer.from(' ');
 
 export interface LinkEvents {
@@ -43,6 +43,13 @@ export class PanelLink {
     this.socket.onmessage = ({ data }) => this.receive(typeof data === 'string' ? data : Buffer.from(data as ArrayBuffer).toString('latin1'));
     this.socket.onerror = () => this.finish(new PyronixError('offline', 'no connection to the cloud'));
     this.socket.onclose = () => this.finish(new PyronixError('offline', 'the connection dropped'));
+  }
+
+  /** Sends the panel a command, once; false = not connected, and nothing was sent. */
+  send(command: Buffer): boolean {
+    if (this.stage !== 'panel' || !this.records.complete || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(this.codec.frame('D', command));
+    return true;
   }
 
   /** Says goodbye to the panel, which is then free for the phone's app. */

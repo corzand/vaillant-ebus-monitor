@@ -198,6 +198,13 @@ describe('pyronix', () => {
     assert.throws(() => loadConfig({ ...env, ACCESS_AUD: '' }), /only with a login/);
   });
 
+  it('lets the areas be set and unset only when told, and with an alarm', () => {
+    assert.equal(loadConfig(env).alarmAreasControl, false);
+    assert.equal(loadConfig({ ...env, PYRONIX_AREAS_CONTROL: 'on' }).alarmAreasControl, true);
+    assert.equal(loadConfig({ ...env, PYRONIX_AREAS_CONTROL: 'true' }).alarmAreasControl, false);
+    assert.throws(() => loadConfig({ PYRONIX_AREAS_CONTROL: 'on' }), /needs PYRONIX_SYSTEM_ID/);
+  });
+
   it('sends the credentials to PyronixCloud only, and never writes them in an error', () => {
     assert.equal(loadConfig({ ...env, ACCESS_AUD: '', PYRONIX_URL: 'ws://127.0.0.1:8093' }).pyronix!.url, 'ws://127.0.0.1:8093');
     assert.throws(() => loadConfig({ ...env, PYRONIX_URL: 'ws://127.0.0.1:8093.example.org' }), /only for a fake cloud/);

@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { AREA_STATES } from '../../src/pyronix/documents.ts';
-import { describeArea, describeInputs, describeReading, leftOut, type AlarmInput } from '../../web/src/alarm-view.ts';
+import { affected, describeArea, describeInputs, describeOutcome, describeReading, leftOut, needsForce, obstacles, question, type AlarmArea, type AlarmInput } from '../../web/src/alarm-view.ts';
 
-const input = (name: string, state: AlarmInput['state']): AlarmInput => ({ id: 1, name, state, omitted: false });
+const input = (name: string, state: AlarmInput['state']): AlarmInput => ({ id: 1, name, state, omitted: false, areas: [0] });
+const area = (id: number, name: string, state: AlarmArea['state'], more: Partial<AlarmArea> = {}): AlarmArea => ({ id, name, state, faults: [], canSet: true, canUnset: true, ...more });
 const at = (day: number, hour: number, minute: number) => new Date(2027, 0, day, hour, minute).getTime() / 1000;
 
 describe('dashboard: alarm', () => {
@@ -22,6 +23,27 @@ describe('dashboard: alarm', () => {
 
   it('names what was left out, which does not guard', () => {
     assert.deepEqual(leftOut([input('Porta', 'closed'), { ...input('Studio', 'closed'), omitted: true }]), ['Studio']);
+  });
+
+  it('asks about the chosen areas that the command would change, and no others', () => {
+    const areas = [area(0, 'Casa', 'unset'), area(1, 'Garage', 'notReady'), area(2, 'Studio', 'set'), area(3, 'Cantina', 'alarm'), area(4, 'Orto', 'blocked'), area(5, 'Torre', 'unset', { canSet: false }), area(6, 'Scala', 'set', { canUnset: false })];
+    const all = areas.map((a) => a.id);
+    assert.equal(question('set', affected('set', areas, all)), 'Inserire Casa e Garage?');
+    assert.equal(question('unset', affected('unset', areas, all)), 'Disinserire Studio e Cantina?');
+    assert.deepEqual(affected('set', areas, [2]), []);
+    assert.deepEqual([needsForce(affected('set', areas, all)), needsForce(affected('set', areas, [0]))], [true, false]);
+  });
+
+  it('says what setting anyway would leave out: only of these areas, and not what already is', () => {
+    const inputs = [input('Porta', 'closed'), input('Finestra', 'open'), { ...input('Studio', 'open'), areas: [1] }, { ...input('Sala', 'open'), omitted: true }];
+    assert.deepEqual(obstacles([area(0, 'Casa', 'notReady')], inputs), ['Finestra']);
+    assert.deepEqual(obstacles([area(2, 'Orto', 'notReady', { faults: ['Mains fail'] })], inputs), ['Mains fail']);
+  });
+
+  it('never says that a command worked when the panel did not', () => {
+    assert.match(describeOutcome('unconfirmed', 'unset'), /può aver avuto effetto/);
+    for (const o of ['already', 'notReady', 'blocked'] as const) assert.match(describeOutcome(o, 'set'), /nessun comando inviato/);
+    assert.doesNotMatch(describeOutcome('done', 'set'), /^Inserita/, 'it may still be counting down');
   });
 
   it('never passes an old reading for the present', () => {

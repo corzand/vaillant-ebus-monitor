@@ -29,11 +29,12 @@ import type { Store } from '../store/store.ts';
 import { accessToken } from './access-jwt.ts';
 import { bathTemps, type HueTemperature } from '../hue/temperature.ts';
 import type { RecircInputs } from '../recirc/inputs.ts';
+import { parseAreasCommand, type AlarmControl, type AreasRefusal } from '../control/alarm.ts';
 import { parseLightCommand, type HomeLights } from '../control/lights.ts';
 import type { RadiatorController } from '../control/radiator.ts';
 import { parseShutterCommand, type HomeShutters } from '../control/shutters.ts';
 import { TahomaError } from '../tahoma/client.ts';
-import type { HomeAlarm } from '../pyronix/alarm.ts';
+import type { AlarmView, HomeAlarm } from '../pyronix/alarm.ts';
 import type { RecircController } from '../control/recirc.ts';
 import type { AwaySwitch } from '../control/away.ts';
 import type { PresenceQuestion } from '../control/presence-question.ts';
@@ -92,6 +93,8 @@ export interface WebDeps {
   shutters?: HomeShutters;
   /** The home's alarm (PYRONIX_*), for whoever has logged in with Cloudflare Access; unset = not configured. */
   alarm?: HomeAlarm;
+  /** Its areas may be set and unset (PYRONIX_AREAS_CONTROL=on); unset = the alarm is only shown. */
+  alarmControl?: AlarmControl;
   /** Only for the fake alarm of `npm run dev`. */
   alarmWithoutLogin?: boolean;
 }
@@ -326,14 +329,26 @@ export function createWebServer(deps: WebDeps): Server {
     // which window is open) is only for who has logged in: the home network has no login.
     'GET /api/alarm': async (req) => {
       if (!deps.alarm) return { available: false };
-      return (await alarmAllowed(req, deps)) ? { available: true, locked: false, ...deps.alarm.look() } : { available: true, locked: true };
+      return (await alarmAllowed(req, deps)) ? alarmAnswer(deps.alarm.look(), deps) : { available: true, locked: true };
     },
     // A person asks to see the alarm as it is now: the app connects, for as long as the page is open.
     'POST /api/alarm/connect': async (req) => {
       if (!deps.alarm) throw new HttpError(404, 'Allarme non configurato (PYRONIX_SYSTEM_ID)');
       await readCommand(req);
       if (!(await alarmAllowed(req, deps))) throw new HttpError(403, "Serve l'accesso con il login");
-      return { available: true, locked: false, ...deps.alarm.connect() };
+      return alarmAnswer(deps.alarm.connect(), deps);
+    },
+    // One command of a person to one or more areas: see parseAreasCommand. Answers once the panel has said what it
+    // made of it, or has said nothing for too long.
+    'POST /api/alarm/areas': async (req) => {
+      const { alarm, alarmControl } = deps;
+      if (!alarm || !alarmControl) throw new HttpError(404, "Comandi dell'allarme non attivi (PYRONIX_AREAS_CONTROL)");
+      const command = parseAreasCommand(await readCommand(req));
+      if (!(await alarmAllowed(req, deps))) throw new HttpError(403, "Serve l'accesso con il login");
+      if (!command) throw new HttpError(400, 'Comando non valido');
+      const outcome = await alarmControl.run(command);
+      if (outcome in ALARM_REFUSALS) throw new HttpError(...ALARM_REFUSALS[outcome as AreasRefusal]);
+      return { outcome, ...alarmAnswer(alarm.look(), deps) };
     },
     // The recirculation routine: its settings and state, for the dashboard.
     'GET /api/recirc': () => {
@@ -438,6 +453,16 @@ async function accessAllowed(req: IncomingMessage, access: WebDeps['access']): P
 
 /** The alarm wants the login of Cloudflare Access wherever the request comes from. */
 const alarmAllowed = async (req: IncomingMessage, deps: WebDeps): Promise<boolean> => deps.alarmWithoutLogin === true || (await accessAllowed(req, deps.access));
+
+const alarmAnswer = (view: AlarmView, deps: WebDeps): object => ({ available: true, locked: false, areasControl: deps.alarmControl !== undefined, ...view });
+
+const ALARM_REFUSALS: Record<AreasRefusal, [status: number, message: string]> = {
+  notConnected: [409, 'La centrale non è collegata: premi «Leggi adesso»'],
+  busy: [409, "C'è già un comando in corso"],
+  unknownArea: [404, 'Area non trovata nella centrale'],
+  notAllowed: [403, "Il codice utente dell'app non può farlo su queste aree"],
+  levels: [409, 'Le centrali a livelli si possono solo leggere'],
+};
 
 function remoteAllowed(req: IncomingMessage, auth: WebDeps['remoteAuth']): boolean {
   if (!auth) return false;

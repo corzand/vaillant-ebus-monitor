@@ -1,10 +1,25 @@
 <script lang="ts">
   import { api, nowSec } from '../../lib/dom';
-  import { describeArea, describeFailure, describeInputs, describeReading, leftOut, type AlarmAnswer } from '../../alarm-view';
+  import {
+    affected,
+    describeArea,
+    describeFailure,
+    describeInputs,
+    describeOutcome,
+    describeReading,
+    leftOut,
+    needsForce,
+    obstacles,
+    question,
+    type AlarmAnswer,
+    type AreasAction,
+    type AreasOutcome,
+  } from '../../alarm-view';
 
   /**
-   * The home's alarm, read only. The panel takes one session at a time and the phone's app needs it too: the page
-   * connects when a person presses, and by asking every couple of seconds says that somebody is still looking.
+   * The home's alarm. The panel takes one session at a time and the phone's app needs it too: the page connects
+   * when a person presses, and by asking every couple of seconds says that somebody is still looking. Areas are
+   * set and unset only while it is live, after a confirmation.
    */
   const POLL_MS = 2_000;
   const JSON_HEADERS = { 'content-type': 'application/json' };
@@ -12,6 +27,12 @@
   let answer = $state<AlarmAnswer | null>(null);
   let error = $state<string | null>(null);
   let now = $state(nowSec());
+
+  let chosen = $state<number[]>([]);
+  /** The command that waits for its confirmation. `force` is settled here, never while a finger is on its way to the button. */
+  let asking = $state<{ action: AreasAction; force: boolean } | null>(null);
+  let sending = $state(false);
+  let notice = $state<{ text: string; good: boolean } | null>(null);
 
   const open = $derived(answer?.available && !answer.locked ? answer : null);
   const connected = $derived(open !== null && open.connection !== 'off');
@@ -27,6 +48,32 @@
   }
   const look = () => void (document.hidden && answer ? undefined : ask('/api/alarm'));
   const connect = () => void ask('/api/alarm/connect', { method: 'POST', headers: JSON_HEADERS, body: '{}' });
+
+  function propose(action: AreasAction): void {
+    notice = null;
+    asking = { action, force: action === 'set' && needsForce(affected('set', open?.panel?.areas ?? [], chosen)) };
+  }
+
+  async function command(action: AreasAction, areas: number[], force: boolean): Promise<void> {
+    sending = true;
+    notice = null;
+    let outcome: AreasOutcome = 'unconfirmed';
+    try {
+      const next = await api<AlarmAnswer & { outcome: AreasOutcome }>('/api/alarm/areas', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ action, areas, force }) });
+      ({ outcome } = next);
+      answer = next;
+      now = nowSec();
+      notice = { text: describeOutcome(outcome, action), good: outcome === 'done' || outcome === 'already' };
+    } catch (err) {
+      // The server's own refusals are plain errors; anything else is an answer that was lost on the way.
+      const lost = err instanceof TypeError || err instanceof SyntaxError;
+      notice = { text: lost ? describeOutcome('unconfirmed', action) : (err as Error).message, good: false };
+    }
+    sending = false;
+    if (notice.good) chosen = [];
+    // Something opened meanwhile: the list and "anyway" come up, and a person decides.
+    asking = action === 'set' && (outcome === 'notReady' || outcome === 'refused') && needsForce(affected('set', open?.panel?.areas ?? [], areas)) ? { action, force: true } : null;
+  }
 
   $effect(() => {
     look();
@@ -61,18 +108,56 @@
       {#if panel}
         {@const inputs = describeInputs(panel.inputs)}
         {@const omitted = leftOut(panel.inputs)}
+        {@const commands = open.areasControl && open.connection === 'live' && !panel.levels}
         <ul class:old={open.connection !== 'live'}>
           {#each panel.areas as area (area.id)}
             <li>
-              <div>
-                <div>{area.name}</div>
-                {#each area.faults as fault, i (i)}
-                  <div class="sub">{fault}</div>
-                {/each}
-              </div>
+              <label>
+                {#if commands && (area.canSet || area.canUnset)}
+                  <input type="checkbox" value={area.id} bind:group={chosen} disabled={sending || asking !== null} />
+                {/if}
+                <span>
+                  {area.name}
+                  {#each area.faults as fault, i (i)}
+                    <span class="sub">{fault}</span>
+                  {/each}
+                </span>
+              </label>
               <strong class:alarm={area.state === 'alarm'}>{describeArea(area.state)}</strong>
             </li>
           {/each}
+        </ul>
+        {#if commands}
+          <div class="commands">
+            {#if asking}
+              {@const { action, force } = asking}
+              {@const areas = affected(action, panel.areas, chosen)}
+              {@const left = force ? obstacles(areas, panel.inputs) : []}
+              <div role="group" aria-labelledby="alarm-question">
+                <p id="alarm-question"><strong>{areas.length > 0 ? question(action, areas) : 'Non c’è più niente da cambiare.'}</strong></p>
+                {#if force}
+                  <p class="warn">{left.length > 0 ? `Inserendo comunque, la centrale lascia fuori dall'allarme: ${left.join(' · ')}.` : 'Ora è tutto chiuso.'}</p>
+                {/if}
+                <div class="buttons">
+                  <button type="button" class="go" disabled={sending || areas.length === 0} onclick={() => void command(action, areas.map((a) => a.id), force)}>{sending ? 'Aspetto la centrale…' : action === 'unset' ? 'Disinserisci' : force ? 'Inserisci comunque' : 'Inserisci'}</button>
+                  <button type="button" disabled={sending} onclick={() => (asking = null)}>Annulla</button>
+                </div>
+              </div>
+            {:else}
+              <div class="buttons">
+                <button type="button" disabled={affected('set', panel.areas, chosen).length === 0} onclick={() => propose('set')}>Inserisci…</button>
+                <button type="button" disabled={affected('unset', panel.areas, chosen).length === 0} onclick={() => propose('unset')}>Disinserisci…</button>
+              </div>
+              {#if chosen.length === 0}
+                <p class="hint">Scegli una o più aree.</p>
+              {/if}
+            {/if}
+          </div>
+        {/if}
+        {#if notice}
+          <p class={notice.good ? 'notice' : 'warn'} role="status">{notice.text}.</p>
+        {/if}
+        <ul class:old={open.connection !== 'live'}>
           <li>
             <div>
               <div>{inputs.text}</div>
@@ -101,6 +186,9 @@
             </li>
           {/each}
         </ul>
+      {/if}
+      {#if !open.areasControl}
+        <p class="hint">Comandi spenti: si attivano con PYRONIX_AREAS_CONTROL=on.</p>
       {/if}
       <p class="hint">Finché è collegata, l'app Pyronix sul telefono non può entrare. Si scollega da sola quando lasci la pagina, e al più dopo 5 minuti. Per gli avvisi di allarme vale l'app Pyronix.</p>
     {/if}
@@ -135,6 +223,60 @@
     padding: 10px 0;
     border-top: 1px solid var(--border);
     overflow-wrap: anywhere;
+  }
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1 1 10em;
+  }
+
+  input {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+
+  label .sub {
+    display: block;
+  }
+
+  .commands {
+    padding: 10px 0 14px;
+    border-top: 1px solid var(--border);
+  }
+
+  .commands p {
+    margin: 0 0 10px;
+  }
+
+  .commands .hint {
+    margin: 8px 0 0;
+  }
+
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .buttons button {
+    flex: 1 1 8em;
+    min-height: 44px;
+  }
+
+  .go {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+
+  .notice {
+    margin: 0 0 10px;
+    font-size: 0.9rem;
   }
 
   /* Not live: what it was, not what it is. */
