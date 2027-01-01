@@ -11,7 +11,8 @@
  *   on in the dashboard, and from its first command the radiator and the bathroom follow it;
  * - a fake Hue bridge with the bathroom's sensor on port 8095, with the same 7 days of temperatures, and a
  *   few lamps in three rooms that can be switched in the dashboard (Casa);
- * - a fake TaHoma with three RTS shutters on port 8094, next to the lamps.
+ * - a fake TaHoma with three RTS shutters on port 8094, next to the lamps;
+ * - a fake PyronixCloud with an alarm panel on port 8093, whose window opens and closes every 20 seconds.
  * Delete ./data/dev.db to regenerate the history.
  */
 import { existsSync, mkdirSync } from 'node:fs';
@@ -30,6 +31,7 @@ import { DHW_DEVICE, RADIATOR_DEVICE, RECIRC_DEVICE, storePlugReading } from '..
 import { storeBathTemp } from '../src/hue/temperature.ts';
 import { storeMotion, storePipeTemp } from '../src/recirc/store.ts';
 import { FakeHue } from '../test/support/fake-hue.ts';
+import { FakePyronix } from '../test/support/fake-pyronix.ts';
 import { FakeTahoma } from '../test/support/fake-tahoma.ts';
 import { FakeShelly } from '../test/support/fake-shelly.ts';
 import { FakeTuyaPlug } from '../test/support/fake-tuya.ts';
@@ -89,6 +91,14 @@ if (process.env['TAHOMA_HOST'] === undefined) {
   process.env['TAHOMA_HOST'] = `http://127.0.0.1:${FAKE_TAHOMA_PORT}`;
   process.env['TAHOMA_TOKEN'] = fakeTahoma.token;
   process.env['TAHOMA_SHUTTERS_CONTROL'] ??= 'on';
+}
+const FAKE_PYRONIX_PORT = 8093;
+const fakePyronix = new FakePyronix();
+if (process.env['PYRONIX_SYSTEM_ID'] === undefined) {
+  process.env['PYRONIX_URL'] = `ws://127.0.0.1:${FAKE_PYRONIX_PORT}`;
+  process.env['PYRONIX_SYSTEM_ID'] = fakePyronix.systemId;
+  process.env['PYRONIX_APP_PASSWORD'] = fakePyronix.appPassword;
+  process.env['PYRONIX_USER_CODE'] = fakePyronix.userCode;
 }
 const dbPath = process.env['DB_PATH'];
 
@@ -300,6 +310,8 @@ async function startFakePlug(): Promise<void> {
   await fakeShelly.start(FAKE_SHELLY_PORT);
   await fakeHue.start(FAKE_HUE_PORT);
   await fakeTahoma.start(FAKE_TAHOMA_PORT);
+  await fakePyronix.start(FAKE_PYRONIX_PORT);
+  setInterval(() => fakePyronix.move(1, fakePyronix.inputs[1]!.V === 0 ? 1 : 0), 20_000).unref();
   console.log(`Fake Hue bridge on 127.0.0.1:${FAKE_HUE_PORT}`);
   console.log(`Fake plugs on 127.0.0.1:${FAKE_PLUG_PORT} (water heater), :${FAKE_PUMP_PORT} (recirculation) and :${FAKE_SHELLY_PORT} (Shelly, electric radiator)`);
 }

@@ -1,0 +1,130 @@
+import type { UnixSeconds } from '../analytics/types.ts';
+import type { Logger } from '../log.ts';
+import type { PanelView } from './documents.ts';
+import { PanelLink } from './link.ts';
+import { PyronixError, type PyronixConfig, type PyronixFailure } from './protocol.ts';
+
+/**
+ * The home's alarm, read through PyronixCloud. The panel takes one session at a time, and the phone's app needs
+ * it too: this connects only when a person asks, and lets go as soon as nobody is looking. What the panel said
+ * stays in memory, never in the database, which is copied to a bucket.
+ */
+
+export interface AlarmTimes {
+  /** The page asks every couple of seconds: without it for this long, nobody is looking. */
+  lookSec: number;
+  /** At most this long after the last press, also with a page left open on a screen. */
+  liveSec: number;
+  /** After a session the cloud may not hear the panel for some 35 s: the connection, and only that, is tried again. */
+  retrySec: number;
+  retries: number;
+  /** Credentials refused are not tried again for this long: a panel may lock its keypads after a few. */
+  refusedSec: number;
+}
+const TIMES: AlarmTimes = { lookSec: 20, liveSec: 5 * 60, retrySec: 10, retries: 5, refusedSec: 15 * 60 };
+
+export interface AlarmView {
+  connection: 'off' | 'connecting' | 'live';
+  /** Why the last connection failed or dropped; null when it did not. */
+  failure: PyronixFailure | null;
+  /** What the panel last said, and when it was last known to be so; null = never since the app started. */
+  panel: PanelView | null;
+  readTs: UnixSeconds | null;
+}
+
+const now = (): UnixSeconds => Math.floor(Date.now() / 1000);
+
+export class HomeAlarm {
+  private readonly config: PyronixConfig;
+  private readonly log: Logger;
+  private readonly times: AlarmTimes;
+  private link: PanelLink | null = null;
+  private live = false;
+  private failure: PyronixFailure | null = null;
+  private panel: PanelView | null = null;
+  private readTs: UnixSeconds | null = null;
+  private pressedTs = -Infinity;
+  private lookedTs = -Infinity;
+  private refusedTs = -Infinity;
+  private tries = 0;
+  private retry: NodeJS.Timeout | null = null;
+  private watch: NodeJS.Timeout | null = null;
+
+  constructor(config: PyronixConfig, log: Logger, times: Partial<AlarmTimes> = {}) {
+    this.config = config;
+    this.log = log;
+    this.times = { ...TIMES, ...times };
+  }
+
+  /** What is known; while connected, also a sign that somebody is looking. */
+  look(): AlarmView {
+    this.lookedTs = now();
+    if (this.live) this.readTs = now();
+    return { connection: this.live ? 'live' : this.link || this.retry ? 'connecting' : 'off', failure: this.failure, panel: this.panel, readTs: this.readTs };
+  }
+
+  /** A person wants to see the alarm as it is now. */
+  connect(): AlarmView {
+    this.pressedTs = now();
+    if (!this.link && !this.retry && now() - this.refusedTs >= this.times.refusedSec) {
+      this.tries = 0;
+      this.failure = null;
+      this.open();
+    }
+    return this.look();
+  }
+
+  /** Lets the phone's app in. */
+  close(): void {
+    if (this.retry) clearTimeout(this.retry);
+    this.retry = null;
+    this.link?.close();
+    this.stopWatch();
+  }
+
+  private open(): void {
+    this.tries += 1;
+    this.watch ??= setInterval(() => this.check(), 1000).unref();
+    this.link = new PanelLink(this.config, {
+      update: (panel) => {
+        if (!this.live) this.log('info', 'alarm panel connected', { firmware: panel.firmware, areas: panel.areas.length, inputs: panel.inputs.length, outputs: panel.outputs.length });
+        this.live = true;
+        this.failure = null;
+        this.tries = 0;
+        this.panel = panel;
+        this.readTs = now();
+      },
+      end: (error) => this.ended(error),
+    });
+  }
+
+  private ended(error: PyronixError | null): void {
+    if (this.live) this.readTs = now();
+    this.link = null;
+    this.live = false;
+    if (!error) return;
+    this.log('warn', 'alarm panel not connected', { error: error.message });
+    this.failure = error.kind;
+    if (error.kind === 'credentials') this.refusedTs = now();
+    if ((error.kind === 'notPolling' || error.kind === 'offline') && this.tries < this.times.retries && this.wanted()) {
+      this.retry = setTimeout(() => {
+        this.retry = null;
+        if (this.wanted()) this.open();
+      }, this.times.retrySec * 1000).unref();
+    }
+  }
+
+  private wanted(): boolean {
+    return now() - this.lookedTs < this.times.lookSec && now() - this.pressedTs < this.times.liveSec;
+  }
+
+  private check(): void {
+    if (!this.wanted()) this.close();
+    else if (!this.link && !this.retry) this.stopWatch();
+  }
+
+  private stopWatch(): void {
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
+  }
+}

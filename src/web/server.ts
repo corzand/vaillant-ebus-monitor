@@ -33,6 +33,7 @@ import { parseLightCommand, type HomeLights } from '../control/lights.ts';
 import type { RadiatorController } from '../control/radiator.ts';
 import { parseShutterCommand, type HomeShutters } from '../control/shutters.ts';
 import { TahomaError } from '../tahoma/client.ts';
+import type { HomeAlarm } from '../pyronix/alarm.ts';
 import type { RecircController } from '../control/recirc.ts';
 import type { AwaySwitch } from '../control/away.ts';
 import type { PresenceQuestion } from '../control/presence-question.ts';
@@ -89,6 +90,10 @@ export interface WebDeps {
   lights?: HomeLights;
   /** The RTS shutters of a TaHoma, listed and (TAHOMA_SHUTTERS_CONTROL=on) moved; unset = no TaHoma. */
   shutters?: HomeShutters;
+  /** The home's alarm (PYRONIX_*), for whoever has logged in with Cloudflare Access; unset = not configured. */
+  alarm?: HomeAlarm;
+  /** Only for the fake alarm of `npm run dev`. */
+  alarmWithoutLogin?: boolean;
 }
 
 /** Above this span, series come from the hourly aggregates (keeps charts fast on the phone and the Pi). */
@@ -317,6 +322,19 @@ export function createWebServer(deps: WebDeps): Server {
       if (!last) throw new HttpError(404, 'Persiana non trovata nel TaHoma');
       return { last };
     },
+    // The alarm as last read, and while it is connected the sign that somebody is looking. What it says (is it set,
+    // which window is open) is only for who has logged in: the home network has no login.
+    'GET /api/alarm': async (req) => {
+      if (!deps.alarm) return { available: false };
+      return (await alarmAllowed(req, deps)) ? { available: true, locked: false, ...deps.alarm.look() } : { available: true, locked: true };
+    },
+    // A person asks to see the alarm as it is now: the app connects, for as long as the page is open.
+    'POST /api/alarm/connect': async (req) => {
+      if (!deps.alarm) throw new HttpError(404, 'Allarme non configurato (PYRONIX_SYSTEM_ID)');
+      await readCommand(req);
+      if (!(await alarmAllowed(req, deps))) throw new HttpError(403, "Serve l'accesso con il login");
+      return { available: true, locked: false, ...deps.alarm.connect() };
+    },
     // The recirculation routine: its settings and state, for the dashboard.
     'GET /api/recirc': () => {
       const control = deps.recircControl;
@@ -417,6 +435,9 @@ async function accessAllowed(req: IncomingMessage, access: WebDeps['access']): P
   const token = access ? accessToken(req.headers) : undefined;
   return token !== undefined && (await access!.verify(token)) !== null;
 }
+
+/** The alarm wants the login of Cloudflare Access wherever the request comes from. */
+const alarmAllowed = async (req: IncomingMessage, deps: WebDeps): Promise<boolean> => deps.alarmWithoutLogin === true || (await accessAllowed(req, deps.access));
 
 function remoteAllowed(req: IncomingMessage, auth: WebDeps['remoteAuth']): boolean {
   if (!auth) return false;
