@@ -85,6 +85,7 @@ describe('recirculation routine in the dashboard', () => {
     assert.equal(settingValue('rises', 3), '3');
     assert.equal(stopLabel('rising'), 'il tubo sale');
     assert.equal(stopLabel('altrove'), 'spenta a mano');
+    assert.equal(stopLabel('watch'), 'fermata dall’orologio');
     assert.deepEqual(['cold', 'no_probe', 'watch'].map(startLabel), ['dalla routine', 'dalla routine', 'chiesto dall’orologio']);
   });
 

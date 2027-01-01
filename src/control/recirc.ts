@@ -140,6 +140,22 @@ export class RecircController {
     return result;
   }
 
+  /** Ends a run asked from the watch, and only that: the routine's own end by themselves. */
+  async halt(now: UnixSeconds): Promise<'stopped' | 'not_running' | 'stuck'> {
+    let result: 'stopped' | 'not_running' | 'stuck' = 'stuck';
+    await this.serial(async () => {
+      if (this.run?.reason !== 'watch') {
+        result = 'not_running';
+        return;
+      }
+      this.logic.stoppedElsewhere(now);
+      await this.stop(now, 'watch', this.logic.pipeTemp(now));
+      if (this.stuckSince === null) result = 'stopped';
+    });
+    this.d.log('info', 'recirculation stopped from the watch', { result });
+    return result;
+  }
+
   private requestBlock(now: UnixSeconds): RequestBlock | null {
     if (!this.settings.enabled) return 'off';
     if (this.stuckSince !== null) return 'stuck';
@@ -241,7 +257,7 @@ export class RecircController {
     }
   }
 
-  /** `why`: rising, max (the logic's), or app, disattivata (ours). */
+  /** `why`: rising, max (the logic's), or app, disattivata, watch (ours). */
   private async stop(now: UnixSeconds, why: string, temp: number | null): Promise<void> {
     if (this.run) this.record(now, why, temp);
     this.run = null;

@@ -176,6 +176,8 @@ export function radiatorStop(stop: string): string {
       return 'limite di 90 minuti';
     case 'altrove':
       return 'spento a mano';
+    case 'watch':
+      return 'fermato dall’orologio';
     case 'disattivata':
       return 'routine spenta';
     case 'timer':

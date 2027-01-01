@@ -137,7 +137,7 @@ describe('PowerStrip against a fake strip', () => {
     await assert.rejects(new PowerStrip(noHeater).turnOnWaterHeater(), /no outlet set for the water heater/);
   });
 
-  it('reads the "away" switch with every reading, and can only switch it off', async () => {
+  it('reads the "away" switch with every reading, and switches it with commands that name no other outlet', async () => {
     fake.switches['3'] = true;
     assert.equal(new PowerStrip(config).awayOn(), null);
     const strip = new PowerStrip({ ...config, awayOutlet: 3 });
@@ -148,8 +148,11 @@ describe('PowerStrip against a fake strip', () => {
     // Whatever a caller passes, the command says "off" and names outlet 3 alone.
     assert.equal(await (strip.turnOffAway as (now?: unknown) => Promise<boolean>).call(strip, true), false);
     assert.equal(strip.awayOn(), false, 'known without another reading');
-    assert.deepEqual(switched(), [{ '3': false }]);
+    assert.equal(await (strip.turnOnAway as (now?: unknown) => Promise<boolean>).call(strip, false), true);
+    assert.equal(strip.awayOn(), true);
+    assert.deepEqual(switched(), [{ '3': false }, { '3': true }]);
     await assert.rejects(new PowerStrip(config).turnOffAway(), /no outlet set for the "away" switch/);
+    await assert.rejects(new PowerStrip(config).turnOnAway(), /no outlet set for the "away" switch/);
     for (const taken of [1, 2] as const) assert.throws(() => new PowerStrip({ ...config, awayOutlet: taken }), /outlet of its own/);
   });
 

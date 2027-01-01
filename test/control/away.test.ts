@@ -18,6 +18,7 @@ describe('AwaySwitch', () => {
   let motion: number | null;
   let failing: boolean;
   let offs: number[];
+  let ons: number[];
   let away: AwaySwitch;
 
   const build = () =>
@@ -30,6 +31,11 @@ describe('AwaySwitch', () => {
           if (failing) throw new Error('power strip: no answer');
           return (on = false);
         },
+        turnOnAway: async (now) => {
+          ons.push(now!);
+          if (failing) throw new Error('power strip: no answer');
+          return (on = true);
+        },
       },
       lastMotion: () => motion,
       log: silentLogger,
@@ -38,7 +44,7 @@ describe('AwaySwitch', () => {
 
   beforeEach(() => {
     db = openDb(join(mkdtempSync(join(tmpdir(), 'pdc-away-')), 'a.db'));
-    [on, motion, failing, offs] = [false, T0 - 600, false, []];
+    [on, motion, failing, offs, ons] = [false, T0 - 600, false, [], []];
     away = build();
   });
 
@@ -57,7 +63,7 @@ describe('AwaySwitch', () => {
     await away.check(T0 + 7260);
     assert.deepEqual([away.outSince(), away.backTs()], [null, T0 + 7260]);
     assert.deepEqual(events(), [[T0 + 60, T0 + 7260, 'switch']]);
-    assert.deepEqual(offs, []);
+    assert.deepEqual([offs, ons], [[], []]);
   });
 
   it('takes motion for a return only a while after leaving, and then switches the outlet off', async () => {
@@ -111,6 +117,55 @@ describe('AwaySwitch', () => {
     } finally {
       await fake.stop();
     }
+  });
+
+  it('is set by a person from the watch, on the outlet the voice assistant uses', async () => {
+    await away.set(true, T0);
+    assert.deepEqual([on, away.outSince(), ons], [true, T0, [T0]]);
+    await away.set(true, T0 + 60);
+    await away.check(T0 + 65);
+    assert.deepEqual([away.outSince(), ons], [T0, [T0]], 'said twice: one command, the first time holds');
+    await away.set(false, T0 + 3600);
+    assert.deepEqual([on, away.outSince(), away.backTs(), offs], [false, null, T0 + 3600, [T0 + 3600]]);
+    await away.check(T0 + 3610);
+    assert.deepEqual(events(), [[T0, T0 + 3600, 'watch']], 'one event, not a second one from the switch');
+    await away.set(true, T0 + 7200);
+    motion = T0 + 7200 + LEAVING_SEC;
+    await away.check(motion);
+    assert.deepEqual([on, away.outSince()], [false, null], 'forgotten, motion ends it as ever');
+  });
+
+  it('set from the watch: changes nothing when the strip does not answer', async () => {
+    failing = true;
+    await assert.rejects(away.set(true, T0));
+    assert.equal(away.outSince(), null);
+    failing = false;
+    await away.set(true, T0 + 10);
+    failing = true;
+    await assert.rejects(away.set(false, T0 + 20));
+    assert.equal(away.outSince(), T0 + 10);
+    assert.deepEqual(events(), []);
+  });
+
+  it('going out again with the switch still on from an absence that motion had ended', async () => {
+    on = true;
+    await away.check(T0);
+    motion = T0 + 3600;
+    failing = true;
+    await away.check(T0 + 3600);
+    failing = false;
+    await away.set(true, T0 + 3700);
+    assert.equal(away.outSince(), T0 + 3700);
+    assert.deepEqual(events(), [[T0, T0 + 3600, 'motion']]);
+  });
+
+  it('by itself never switches it on', async () => {
+    for (let t = T0; t < T0 + 86_400; t += 600) {
+      on = t % 7200 < 3600;
+      motion = t;
+      await away.check(t);
+    }
+    assert.deepEqual(ons, []);
   });
 
   it('survives a new start of the app', async () => {

@@ -149,6 +149,8 @@ export function stopLabel(stop: string): string {
       return 'tempo massimo';
     case 'altrove':
       return 'spenta a mano';
+    case 'watch':
+      return 'fermata dall’orologio';
     case 'disattivata':
       return 'routine spenta';
     case 'app':

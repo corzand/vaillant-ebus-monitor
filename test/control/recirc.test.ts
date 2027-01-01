@@ -338,6 +338,33 @@ describe('RecircController', () => {
     assert.deepEqual(plug.commands, [true, false]);
   });
 
+  it('is stopped from the watch only when it was started from there', async () => {
+    const c = controller();
+    await c.update(ON, T0 - 3600);
+    await c.reading(T0 - 600, 25);
+    assert.equal(await c.halt(T0 - 100), 'not_running');
+    await c.motion(T0);
+    assert.equal(await c.halt(T0 + 10), 'not_running');
+    assert.deepEqual(plug.commands, [true]);
+    await c.tick(T0 + 300);
+    await c.request(T0 + 1000);
+    assert.equal(await c.halt(T0 + 1060), 'stopped');
+    assert.deepEqual(plug.commands, [true, false, true, false]);
+    assert.deepEqual(events('recirc_auto')[1]!.data, { start: 'watch', stop: 'watch', tempStart: 25, tempStop: 25 });
+    assert.equal(await c.request(T0 + 1070), 'pause');
+  });
+
+  it('tells the watch when the pump does not switch off', async () => {
+    const c = controller();
+    await c.update(ON, T0 - 3600);
+    await c.reading(T0 - 600, 25);
+    await c.request(T0);
+    plug.failing = 3;
+    assert.equal(await c.halt(T0 + 60), 'stuck');
+    await c.tick(T0 + 75);
+    assert.equal(plug.powerW, 0, 'tried again until it is off');
+  });
+
   it('two requests at once start the pump once', async () => {
     const c = controller();
     await c.update(ON, T0 - 3600);
