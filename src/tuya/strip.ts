@@ -27,7 +27,8 @@ import {
  * total is the water heater's. Anything on another outlet counts as water heater.
  *
  * An outlet with nothing plugged in can be the "away" switch, turned on and off by a voice assistant through
- * the strip's own app: read here, and only ever switched off (src/control/away.ts).
+ * the strip's own app: read here, switched off when somebody is back, and on only when a person asks from
+ * the watch (src/control/away.ts).
  */
 export interface StripConfig {
   host: string;
@@ -121,11 +122,20 @@ export class PowerStrip {
     return this.away;
   }
 
-  /** Switches the "away" switch off, and answers the state then reported. There is no way to switch it on from here. */
-  async turnOffAway(now: number = Math.floor(Date.now() / 1000)): Promise<boolean> {
+  /** Switches the "away" switch off, and answers the state then reported. */
+  turnOffAway(now: number = Math.floor(Date.now() / 1000)): Promise<boolean> {
+    return this.switchAway(false, now);
+  }
+
+  /** Switches it on: only for a person who says they are going out (AwaySwitch.set). */
+  turnOnAway(now: number = Math.floor(Date.now() / 1000)): Promise<boolean> {
+    return this.switchAway(true, now);
+  }
+
+  private async switchAway(on: boolean, now: number): Promise<boolean> {
     const outlet = this.config.awayOutlet;
     if (outlet === undefined) throw new Error('Refused: no outlet set for the "away" switch');
-    return this.serial(async () => (this.away = await switchOutlet(this.config, outlet, false, now)));
+    return this.serial(async () => (this.away = await switchOutlet(this.config, outlet, on, now)));
   }
 
   private waterHeaterOutlet(): Outlet {

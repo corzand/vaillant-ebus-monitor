@@ -7,6 +7,8 @@ import { COLORS, layout } from '../shared/layout'
 
 /** The phone asks the Pi through the tunnel: a few seconds, more the first time. */
 const TIMEOUT_MS = 20000
+/** A confirmation takes no touch before this: the second of a double one would give the command. */
+const CONFIRM_AFTER_MS = 700
 
 const measure = (text, size, width) => ui.getTextLayout(text, { text_size: size, text_width: width, wrapped: 1 }).height
 
@@ -21,10 +23,10 @@ function draw(item, onPress) {
         radius: item.radius,
         text: item.text,
         text_size: item.size,
-        color: COLORS.strong,
+        color: item.textColor,
         normal_color: item.color,
         press_color: item.pressed,
-        click_func: () => onPress(item.press),
+        click_func: () => onPress(item),
       })
     case 'end':
       return ui.createWidget(ui.widget.FILL_RECT, { x, y, w, h, color: COLORS.background })
@@ -46,7 +48,7 @@ Page(
     state: {},
 
     onInit() {
-      Object.assign(this.state, { widgets: [], home: null, message: '', tone: 'warn', asking: false, sending: false, busy: false, gone: false })
+      Object.assign(this.state, { widgets: [], home: null, message: '', tone: 'warn', asking: null, askedAt: 0, sending: null, busy: false, gone: false })
     },
 
     build() {
@@ -61,47 +63,51 @@ Page(
       this.state.widgets.forEach((w) => ui.deleteWidget(w))
       // While a command is on its way only its message is shown: nothing to press by mistake.
       const view = sending
-        ? { message: 'Accendo la pompa…', busy }
-        : { at: home?.at, rows: home?.rows, action: home?.action, message: message || (home ? '' : 'Leggo da casa…'), tone, asking, busy }
-      this.state.widgets = layout(screen, view, measure).map((item) => draw(item, (press) => this.press(press)))
+        ? { message: sending.busy, busy }
+        : { at: home?.at, rows: home?.rows, button: home?.button, message: message || (home ? '' : 'Leggo da casa…'), tone, asking, busy }
+      this.state.widgets = layout(screen, view, measure).map((item) => draw(item, (pressed) => this.press(pressed)))
     },
 
-    press(what) {
+    press({ press, button }) {
       if (this.state.busy) return
-      if (what === 'refresh') this.refresh()
-      else if (what === 'confirm') this.hotWater()
-      else this.ask(what === 'ask')
+      if (press === 'refresh') this.refresh()
+      else if (press === 'command') button.confirm ? this.ask(button) : this.command(button)
+      else if (!this.state.asking || Date.now() - this.state.askedAt < CONFIRM_AFTER_MS) return
+      else if (press === 'confirm') this.command(this.state.asking)
+      else if (press === 'cancel') this.ask(null)
     },
 
-    /** Opens the confirmation, or goes back from it. */
-    ask(asking) {
-      this.state.asking = asking
+    /** Opens the confirmation of a command, or goes back from it. */
+    ask(button) {
+      this.state.asking = button
+      this.state.askedAt = Date.now()
       this.state.message = ''
       this.render()
       scrollTo({ y: 0 })
     },
 
     refresh() {
-      return this.send('home.read', 'Il telefono non risponde: apri Zepp')
+      return this.send({ method: 'home.read' }, 'Il telefono non risponde: apri Zepp')
     },
 
-    /** The confirmed command, sent once: without an answer it is the user who looks and decides. */
-    hotWater() {
-      // Only from the confirmation.
-      if (!this.state.asking) return
-      this.state.asking = false
-      this.state.sending = true
-      return this.send('home.hotWater', 'Nessuna conferma: premi Aggiorna')
+    /** Sent once: without an answer it is the user who looks and decides. */
+    command(button) {
+      this.state.asking = null
+      this.state.sending = button
+      const sent = this.send({ method: 'home.command', params: { command: button.command } }, 'Nessuna conferma: premi Aggiorna')
+      // The outcome comes at the top, and the button may have been further down.
+      scrollTo({ y: 0 })
+      return sent
     },
 
-    async send(method, silence) {
+    async send(request, silence) {
       if (this.state.busy) return
       this.state.busy = true
       this.state.message = ''
       this.render()
       let answer
       try {
-        answer = await this.request({ method }, { timeout: TIMEOUT_MS })
+        answer = await this.request(request, { timeout: TIMEOUT_MS })
       } catch (error) {
         this.error('no answer from the phone: %s', error?.message ?? String(error))
         answer = { error: silence }
@@ -109,7 +115,7 @@ Page(
       // The page may have been closed meanwhile.
       if (this.state.gone) return
       this.state.busy = false
-      this.state.sending = false
+      this.state.sending = null
       if (answer.error) this.state.message = answer.error
       else {
         this.state.home = answer

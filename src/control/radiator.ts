@@ -41,6 +41,11 @@ const NO_TEMP_MAIL_SEC = 30 * 60;
 const COMMAND_MAIL_SEC = 10 * 60;
 const COLD_MAIL_EVERY_SEC = 24 * 3600;
 
+/** Why "heat now" asked from the watch does not start: `off`, the routine is off; `long`, it was stopped after MAX_RUN_SEC. */
+export type RadiatorBlock = 'off' | 'running' | 'long' | 'no_temp' | 'warm';
+/** `failed`: the Shelly did not answer. */
+export type RadiatorRequest = RadiatorBlock | 'started' | 'failed';
+
 export interface RadiatorControllerDeps {
   db: Db;
   /** Switches on for ON_TIMER_SEC, or renews that; answers the seconds left. Fixed where this is built (src/main.ts). */
@@ -129,6 +134,59 @@ export class RadiatorController {
       else this.logic.cancelBoost();
       await this.step(now);
     });
+  }
+
+  /** Whether "heat now" could be asked from the watch: why not (null: it could), and the last "off" of ours. */
+  requestState(now: UnixSeconds): { block: RadiatorBlock | null; offTs: UnixSeconds | null } {
+    return { block: this.requestBlock(now), offTs: this.lastOff || null };
+  }
+
+  /** "Heat now" from the watch: as `boost`, but it tells how it went, and leaves nothing to start later when it did not. */
+  async request(minutes: number, now: UnixSeconds): Promise<RadiatorRequest> {
+    let result: RadiatorRequest = 'failed';
+    await this.serial(async () => {
+      const block = this.requestBlock(now);
+      if (block) {
+        result = block;
+        return;
+      }
+      this.logic.boost(now + minutes * 60);
+      await this.step(now);
+      if (this.run) result = 'started';
+      else this.logic.cancelBoost();
+    });
+    this.d.log('info', 'heat asked from the watch', { result });
+    return result;
+  }
+
+  /**
+   * Ends a "heat now" from the watch. In a window the routine would go on heating by itself: as when switched
+   * off by hand, the radiator stays off until the next one.
+   */
+  async halt(now: UnixSeconds): Promise<'stopped' | 'not_running' | 'failed'> {
+    let result: 'stopped' | 'not_running' | 'failed' = 'failed';
+    await this.serial(async () => {
+      if (this.logic.boostUntil(now) === null) {
+        result = 'not_running';
+        return;
+      }
+      if (this.run) await this.stop(now, 'watch');
+      this.logic.hold(now, 'by_hand');
+      await this.step(now);
+      if (!this.offPending) result = 'stopped';
+    });
+    this.d.log('info', 'radiator stopped from the watch', { result });
+    return result;
+  }
+
+  private requestBlock(now: UnixSeconds): RadiatorBlock | null {
+    if (!this.settings.enabled) return 'off';
+    if (this.run) return 'running';
+    // The thermometer is in doubt: a person looks first.
+    if (this.idle === 'long') return 'long';
+    const temp = this.temperature(now);
+    if (temp === null) return 'no_temp';
+    return temp >= this.settings.target ? 'warm' : null;
   }
 
   /** Every few seconds. */

@@ -1,6 +1,6 @@
 # App per l'orologio (Zepp OS)
 
-Una mini app per gli Amazfit con Zepp OS 4 o successivo, provata in compilazione per schermo tondo (466 px) e quadrato (390 px). Mostra pompa di calore, fotovoltaico, bollitore, tubo dell'acqua calda, bagno, temperatura esterna e gli eventuali avvisi. Dà **un solo comando**, «Acqua calda adesso», che accende la pompa di ricircolo per un giro.
+Una mini app per gli Amazfit con Zepp OS 4 o successivo, provata in compilazione per schermo tondo (466 px) e quadrato (390 px). Mostra pompa di calore, fotovoltaico, bollitore, tubo dell'acqua calda, bagno, temperatura esterna e gli eventuali avvisi. Dà **pochi comandi**: acqua calda adesso, 30 minuti di termosifone in bagno, e dire che si esce o si è tornati.
 
 ## Come funziona
 
@@ -9,12 +9,24 @@ orologio ──Bluetooth──▶ app Zepp sul telefono ──https──▶ Clo
 ```
 
 - L'orologio non ha una rete sua: la richiesta la fa la parte dell'app che gira nel telefono (`watch/app-side/`).
-- Le righe arrivano già pronte dal Pi ([`src/web/watch.ts`](../src/web/watch.ts)): per cambiare che cosa si vede basta un deploy, senza reinstallare l'app.
+- Righe e pulsanti arrivano già pronti dal Pi ([`src/web/watch.ts`](../src/web/watch.ts)): testi, domanda di conferma e motivo di un rifiuto. Per cambiarli, o per aggiungere un comando, basta un deploy, senza reinstallare l'app.
 - Indirizzo e token non sono nel codice, perché il pacchetto passa dai server di Zepp quando si installa. Si inseriscono una volta nelle impostazioni dell'app sul telefono.
 
-## Acqua calda adesso
+## Comandi
 
-Il pulsante chiede conferma, poi manda `POST /api/watch` con `{"command":"hot_water"}`. Il Pi risponde con l'esito e con le righe aggiornate. Decide sempre il Pi, con le regole della [routine del ricircolo](../src/control/recirc.ts):
+Un pulsante manda `POST /api/watch` con `{"command":"…"}`. I comandi sono solo quelli elencati in [`src/web/watch-commands.ts`](../src/web/watch-commands.ts), e decide sempre il Pi, che risponde con l'esito e con le righe aggiornate.
+
+| Pulsante | Che cosa fa | Conferma |
+|---|---|---|
+| Acqua calda adesso | un giro della pompa di ricircolo | sì |
+| Ferma la pompa | ferma il giro chiesto dall'orologio | no |
+| Scalda 30 min | accende il termosifone in bagno, al più per 30 minuti | sì |
+| Ferma | ferma lo «scalda adesso» | no |
+| Usciamo / Siamo tornati | accende e spegne l'interruttore «fuori casa» | no |
+
+Un pulsante che non si può usare resta al suo posto, grigio, con il motivo sotto. Se la risposta non arriva, l'app non ripete il comando: lo dice, e con «Aggiorna» si vede com'è andata. La schermata di conferma ignora i tocchi nei primi 0,7 secondi, perché un doppio tocco non confermi da solo.
+
+**Acqua calda** ([`src/control/recirc.ts`](../src/control/recirc.ts)):
 
 - parte un giro solo per volta, che finisce quando il tubo si scalda e comunque **entro 5 minuti**, anche se nella dashboard la durata massima è più lunga;
 - tra la fine di un giro, di qualunque tipo, e una nuova richiesta passano **almeno 10 minuti**, anche se l'app sul Pi è stata riavviata nel frattempo;
@@ -22,11 +34,18 @@ Il pulsante chiede conferma, poi manda `POST /api/watch` con `{"command":"hot_wa
 - funziona solo con `RECIRC_CONTROL=on` e con «Attiva la routine» acceso nella dashboard;
 - l'orario della routine non conta: vale per il movimento, non per chi preme il pulsante.
 
-Quando non si può, al posto del pulsante c'è il motivo. Se la risposta non arriva, l'app non ripete il comando: lo dice, e con «Aggiorna» si vede se la pompa è accesa. In Eventi il giro compare come «Ricircolo chiesto dall'orologio».
+**Termosifone** ([`src/control/radiator.ts`](../src/control/radiator.ts)):
+
+- scalda fino alla temperatura impostata nella routine, a qualunque ora e anche con «fuori casa» attivo;
+- non parte se il bagno è già a quella temperatura, se la temperatura manca, o se la routine l'ha spento dopo 90 minuti senza arrivarci;
+- «Ferma» vale come lo spegnimento a mano: dentro una fascia resta spento fino alla successiva;
+- funziona solo con `RADIATOR_CONTROL=on` e con la routine accesa nella dashboard.
+
+**Usciamo / Siamo tornati** ([`src/control/away.ts`](../src/control/away.ts)) usa la stessa presa vuota dell'assistente vocale (`TUYA_STRIP_AWAY_OUTLET`), quindi i due non si contraddicono. «Usciamo» spegne il termosifone; «Siamo tornati» vale come presenza, e di sera lo fa partire prima che qualcuno entri in bagno.
 
 ## Accesso
 
-L'orologio ha un'applicazione Cloudflare Access tutta sua, sul percorso `/api/watch` della dashboard, e un token di servizio che vale solo lì. Il limite c'è due volte: in Cloudflare, per il percorso, e nell'app sul Pi, che con quel token risponde solo a `GET` e `POST /api/watch`. Chi avesse il token potrebbe quindi leggere quelle righe e chiedere acqua calda, nient'altro.
+L'orologio ha un'applicazione Cloudflare Access tutta sua, sul percorso `/api/watch` della dashboard, e un token di servizio che vale solo lì. Il limite c'è due volte: in Cloudflare, per il percorso, e nell'app sul Pi, che con quel token risponde solo a `GET` e `POST /api/watch`. Chi avesse il token potrebbe quindi leggere quelle righe, compreso se siete fuori casa, e dare i comandi qui sopra, nient'altro.
 
 1. In Zero Trust crea un token di servizio, per esempio `orologio`.
 2. Crea un'applicazione self-hosted con dominio `pdc.example.org` e percorso `api/watch`, con una sola policy di tipo Service Auth che include quel token.
@@ -55,10 +74,10 @@ Serve un account gratuito Zepp Open Platform, lo stesso dell'app Zepp.
    https://pdc.example.org 0123….access 4567…
    ```
 
-Se cambia il codice in `watch/`, ripeti `npm run preview` e la scansione. Se cambiano solo le righe basta il deploy.
+Se cambia il codice in `watch/`, ripeti `npm run preview` e la scansione. Se cambiano solo righe o comandi basta il deploy.
 
 ## Prove
 
-- `npm test` controlla le righe, l'accesso, i limiti del comando, il codice di collegamento e l'impaginazione (niente tagliato dal bordo tondo).
+- `npm test` controlla le righe, l'accesso, i limiti dei comandi, il codice di collegamento e l'impaginazione (niente tagliato dal bordo tondo).
 - `npm run build`, in `watch/`, compila il pacchetto in `dist/`. **Non basta a dire che `preview` funziona:** `build` riscrive le classi JavaScript, `preview` no.
 - La libreria `@zeppos/zml` è ferma alla 0.0.43. La 0.0.50 ha una classe con un campo chiamato `set`, che il compilatore di Zepp (`qjsc` 1.0.2) rifiuta in `preview` con `SyntaxError: invalid property name at app.js:1`. Prima di aggiornarla, prova `npm run preview`.

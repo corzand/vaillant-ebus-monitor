@@ -10,9 +10,9 @@ import type { PowerStrip } from '../tuya/strip.ts';
  * readings carry it, so nothing more is asked of the strip.
  *
  * Forgotten on, it does not outlast the absence: motion in the bathroom a while after leaving means somebody
- * is back, and the outlet is switched off, so that the next "we are going out" is seen. Switching that one
- * outlet off is all this can write: PowerStrip.turnOffAway takes no other value. It exists only with
- * TUYA_STRIP_AWAY_OUTLET in the environment.
+ * is back, and the outlet is switched off, so that the next "we are going out" is seen. By itself this only
+ * ever switches that one outlet off; it switches it on for a person who says so from the watch (`set`,
+ * approved by the user on 1 January 2027). It exists only with TUYA_STRIP_AWAY_OUTLET in the environment.
  */
 
 /** Motion this soon after the switch goes on is still the household leaving. */
@@ -30,7 +30,7 @@ interface Stored {
 
 export interface AwaySwitchDeps {
   db: Db;
-  strip: Pick<PowerStrip, 'awayOn' | 'turnOffAway'>;
+  strip: Pick<PowerStrip, 'awayOn' | 'turnOffAway' | 'turnOnAway'>;
   lastMotion: () => UnixSeconds | null;
   log: Logger;
 }
@@ -57,6 +57,24 @@ export class AwaySwitch {
     return this.stored.backTs;
   }
 
+  /**
+   * A person says they are going out, or are back, from the watch: the same outlet the voice assistant
+   * switches, so that the two always agree. Rejects when the strip does not confirm.
+   */
+  async set(out: boolean, now: UnixSeconds): Promise<void> {
+    if (!out) {
+      if (await this.d.strip.turnOffAway(now)) throw new Error('away switch still on after the command');
+      if (this.stored.onSince !== null) this.back(now, 'watch');
+      return;
+    }
+    if (this.outSince() !== null) return;
+    if (!(await this.d.strip.turnOnAway(now))) throw new Error('away switch still off after the command');
+    // Left on since an absence that motion had ended: that one is over, this one starts now.
+    const motion = this.motionBack();
+    if (motion !== null) this.back(motion, 'motion');
+    if (this.stored.onSince === null) this.out(now);
+  }
+
   /** Every few seconds. While the strip does not answer, the last state seen holds: motion ends it all the same. */
   async check(now: UnixSeconds): Promise<void> {
     const on = this.d.strip.awayOn();
@@ -66,11 +84,7 @@ export class AwaySwitch {
       if (onSince !== null) this.back(now, 'switch');
       return;
     }
-    if (onSince === null) {
-      this.save({ ...this.stored, onSince: now });
-      this.d.log('info', 'household out');
-      return;
-    }
+    if (onSince === null) return this.out(now);
     const motion = this.motionBack();
     if (motion === null || now - this.triedTs < RETRY_SEC) return;
     this.triedTs = now;
@@ -92,7 +106,12 @@ export class AwaySwitch {
     return motion !== null && motion >= onSince + LEAVING_SEC ? motion : null;
   }
 
-  private back(ts: UnixSeconds, how: 'switch' | 'motion'): void {
+  private out(now: UnixSeconds): void {
+    this.save({ ...this.stored, onSince: now });
+    this.d.log('info', 'household out');
+  }
+
+  private back(ts: UnixSeconds, how: 'switch' | 'motion' | 'watch'): void {
     insertEvent(this.d.db, 'away', this.stored.onSince!, { back: how }, ts);
     this.d.log('info', 'household back', { how, after: ts - this.stored.onSince! });
     this.triedTs = -Infinity;

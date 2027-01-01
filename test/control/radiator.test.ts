@@ -253,6 +253,85 @@ describe('RadiatorController', () => {
     assert.equal(house.relay, false);
   });
 
+  it('heats when asked from the watch, at any hour and with nobody at home, and says why when it does not', async () => {
+    house.advance(at('2026-12-16T12:00'));
+    house.outSince = house.now - 3600;
+    await runTo(house.now + 10);
+    assert.deepEqual(c.requestState(house.now).block, null);
+    assert.equal(await c.request(30, house.now), 'started');
+    assert.deepEqual([house.relay, c.status(house.now).running!.reason, c.status(house.now).boostUntil], [true, 'boost', house.now + 1800]);
+    assert.equal(await c.request(30, house.now), 'running');
+    const end = house.now + 1800;
+    await runTo(end - 10);
+    assert.equal(house.relay, true);
+    await runTo(end);
+    assert.equal(house.relay, false);
+
+    house.room.lastTemp = ON.target;
+    assert.equal(await c.request(30, house.now), 'warm');
+    house.room = { ...house.room, lastTemp: 19, lastTs: house.now - 3600 };
+    assert.equal(await c.request(30, house.now), 'no_temp');
+    await c.update({ ...ON, enabled: false }, house.now);
+    assert.equal(await c.request(30, house.now), 'off');
+    assert.equal(c.status(house.now).boostUntil, null);
+  });
+
+  it('asked from the watch, leaves nothing to start later when the Shelly does not answer', async () => {
+    house.advance(at('2026-12-16T12:00'));
+    house.failing = true;
+    assert.equal(await c.request(30, house.now), 'failed');
+    assert.equal(c.status(house.now).boostUntil, null);
+    house.failing = false;
+    await runTo(house.now + 900);
+    assert.ok(!house.commands.slice(1).includes('on'), 'only the "off" of a start in doubt');
+    assert.equal(house.relay, false);
+  });
+
+  it('does not take the watch for an answer after 90 minutes without reaching the target', async () => {
+    saveSettings(db, { ...ON, workdays: [{ fromMin: 420, toMin: 660, ahead: true }] }, T0 - 3600);
+    c = build();
+    await runTo(T0 + 91 * 60);
+    assert.equal(c.status(house.now).idle, 'long');
+    assert.equal(await c.request(30, house.now), 'long');
+    assert.equal(house.relay, false);
+  });
+
+  it('stopped from the watch, stays off for the rest of the window', async () => {
+    house.advance(at('2026-12-16T07:10'));
+    house.outSince = T0;
+    await runTo(house.now + 10);
+    await c.request(30, house.now);
+    house.outSince = null;
+    await runTo(house.now + 60);
+    assert.equal(house.relay, true);
+    assert.equal(await c.halt(house.now), 'stopped');
+    assert.deepEqual([house.relay, c.status(house.now).boostUntil, c.status(house.now).idle], [false, null, 'by_hand']);
+    assert.ok(c.requestState(house.now).offTs! >= house.now);
+    assert.equal((runs()[0] as { stop?: string }).stop, 'watch');
+    await runTo(at('2026-12-16T07:59'));
+    assert.equal(house.relay, false, 'the routine does not start it again');
+    house.motion = at('2026-12-17T06:50');
+    await runTo(at('2026-12-17T07:10'));
+    assert.equal(house.relay, true, 'the next window does');
+  });
+
+  it('from the watch, stops only what was asked for', async () => {
+    await runTo(T0 + 600);
+    assert.equal(house.relay, true);
+    assert.equal(await c.halt(house.now), 'not_running');
+    assert.equal(house.relay, true, 'the routine goes on');
+  });
+
+  it('keeps trying to stop from the watch when the Shelly does not answer', async () => {
+    house.advance(at('2026-12-16T12:00'));
+    await c.request(30, house.now);
+    house.failing = true;
+    assert.equal(await c.halt(house.now), 'failed');
+    house.failing = false;
+    await runTo(house.now + 10);
+    assert.equal(house.relay, false);
+  });
+
   it('stops when the household goes out, and starts again when it is back', async () => {
     await runTo(T0 + 600);
     house.outSince = house.now;

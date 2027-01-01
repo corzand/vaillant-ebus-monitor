@@ -188,6 +188,7 @@ const server = createWebServer({
   ...(recircInputs ? { recirc: recircInputs } : {}),
   ...(recircControl ? { recircControl } : {}),
   ...(radiatorControl ? { radiatorControl } : {}),
+  ...(away ? { away } : {}),
 });
 
 acquisition.start();

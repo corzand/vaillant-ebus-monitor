@@ -1,9 +1,6 @@
 import { BaseSideService } from '@zeppos/zml/base-side'
 import { answerOf, parseLink, requestOf } from '../shared/link'
 
-/** Our methods, with the command each one gives: `home.read` gives none. */
-const COMMANDS = { 'home.read': undefined, 'home.hotWater': 'hot_water' }
-
 /** Runs in the Zepp app on the phone: the watch has no network of its own. */
 async function askHome(service, command) {
   const link = parseLink(service.settings.getItem('link'))
@@ -21,7 +18,8 @@ AppSideService(
   BaseSideService({
     onRequest(req, reply) {
       // Only our method: the library's own requests are answered by the library.
-      if (req.method in COMMANDS) askHome(this, COMMANDS[req.method]).then((answer) => reply(null, answer))
+      if (req.method === 'home.read') askHome(this).then((answer) => reply(null, answer))
+      else if (req.method === 'home.command') askHome(this, String(req.params.command)).then((answer) => reply(null, answer))
     },
   }),
 )
