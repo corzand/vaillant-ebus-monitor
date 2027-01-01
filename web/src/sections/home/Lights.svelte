@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from '../../lib/dom';
-  import { applyCommand, describeRoom, level, shining, slideTo, splitScenes, targetOf, type Light, type LightCommand, type LightsAnswer, type Room } from '../../lights-view';
+  import { applyCommand, describeRoom, level, lit, shining, slideTo, splitScenes, targetOf, type Light, type LightCommand, type LightsAnswer, type Room } from '../../lights-view';
 
   /** The home's lights, room by room. The page shows a command at once and asks the bridge again right after. */
   const POLL_MS = 5_000;
@@ -81,22 +81,25 @@
 {#snippet controls(target: { light: string } | { room: string }, name: string, lights: Light[])}
   {@const key = JSON.stringify(target)}
   {@const on = lights.some(shining)}
-  {@const at = sliding?.key === key ? sliding.value : level(lights)}
+  {@const held = sliding?.key === key ? sliding.value : null}
+  {@const at = held ?? level(lights)}
+  {@const bright = held !== null || lit(lights)}
   {@const off = !answer?.control || lights.every((l) => !l.reachable)}
   {#if at !== null}
     <div class="level">
       <input
         type="range"
-        min="0"
+        class:idle={!bright}
+        min="1"
         max="100"
         value={at}
         disabled={off}
         aria-label={`Luminosità, ${name}`}
-        aria-valuetext={at === 0 ? 'spenta' : `${at} %`}
+        aria-valuetext={bright ? `${at} %` : `spenta, ${at} %`}
         oninput={(e) => (sliding = { key, value: Number(e.currentTarget.value) })}
         onchange={(e) => slid(target, Number(e.currentTarget.value))}
       />
-      <span class="percent" aria-hidden="true">{at === 0 ? '' : `${at} %`}</span>
+      <span class="percent" aria-hidden="true">{bright ? `${at} %` : ''}</span>
     </div>
   {/if}
   <button type="button" class="switch" role="switch" aria-checked={on} aria-label={name} disabled={off} onclick={() => send({ ...target, on: !on })}><span></span></button>
@@ -215,6 +218,11 @@
     accent-color: var(--accent);
     /* A vertical scroll that starts on the slider still scrolls the page. */
     touch-action: pan-y;
+  }
+
+  /* Off: where it will come back on. */
+  input.idle {
+    accent-color: var(--muted);
   }
 
   .percent {

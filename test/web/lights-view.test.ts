@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyCommand, describeRoom, level, slideTo, splitScenes, targetOf, type Light, type Room, type Scene } from '../../web/src/lights-view.ts';
+import { applyCommand, describeRoom, level, lit, slideTo, splitScenes, targetOf, type Light, type Room, type Scene } from '../../web/src/lights-view.ts';
 
 const light = (id: string, on: boolean, brightness: number | null = 50, reachable = true): Light => ({ id, name: id, on, brightness, reachable });
 const scene = (name: string, lastUsed: string | null = null, active = false): Scene => ({ id: name, name, active, lastUsed });
@@ -19,14 +19,16 @@ describe('dashboard: lights', () => {
     assert.equal(says(light('a', true, 50, false), light('b', true, 50, false)), 'Tutte senza corrente');
   });
 
-  it('puts the slider at the average of the lights that are on, at 0 when they are off', () => {
-    assert.equal(level([light('a', true, 20), light('b', true, 61), light('c', false, 100)]), 41);
-    assert.equal(level([light('a', false, 80), light('b', true, 80, false)]), 0);
-    assert.equal(level([light('a', true, null)]), null);
+  it('puts the slider at the average of the lights that are on, or where they come back on', () => {
+    const at = (...lights: Light[]) => [level(lights), lit(lights)];
+    assert.deepEqual(at(light('a', true, 20), light('b', true, 61), light('c', false, 100)), [41, true]);
+    assert.deepEqual(at(light('a', false, 80), light('b', true, 60, false)), [70, false], 'off, or without power');
+    assert.deepEqual(at(light('a', true, null), light('b', false, 30)), [30, false], 'the one on has no brightness');
+    assert.deepEqual(at(light('a', true, null)), [null, false]);
   });
 
-  it('turns off at the left end of the slider', () => {
-    assert.deepEqual(slideTo({ room: 'r' }, 0), { room: 'r', on: false });
+  it('goes from 1 to 100, and never turns a light off', () => {
+    assert.deepEqual(slideTo({ room: 'r' }, 0), { room: 'r', brightness: 1 });
     assert.deepEqual(slideTo({ light: 'a' }, 1), { light: 'a', brightness: 1 });
     assert.deepEqual(slideTo({ light: 'a' }, 100), { light: 'a', brightness: 100 });
   });
