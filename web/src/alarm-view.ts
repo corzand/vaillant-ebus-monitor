@@ -35,7 +35,7 @@ export type Failure = 'credentials' | 'busy' | 'notPolling' | 'expired' | 'offli
 export type AlarmAnswer =
   | { available: false }
   | { available: true; locked: true }
-  | { available: true; locked: false; areasControl: boolean; connection: 'off' | 'connecting' | 'live'; failure: Failure | null; panel: Panel | null; readTs: number | null };
+  | { available: true; locked: false; areasControl: boolean; gateOutput: number | null; connection: 'off' | 'connecting' | 'live'; failure: Failure | null; panel: Panel | null; readTs: number | null };
 
 const AREA: Record<NonNullable<AlarmArea['state']>, string> = {
   unset: 'Disinserita',

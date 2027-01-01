@@ -29,7 +29,7 @@ import type { Store } from '../store/store.ts';
 import { accessToken } from './access-jwt.ts';
 import { bathTemps, type HueTemperature } from '../hue/temperature.ts';
 import type { RecircInputs } from '../recirc/inputs.ts';
-import { parseAreasCommand, type AlarmControl, type AreasRefusal } from '../control/alarm.ts';
+import { parseAreasCommand, parseGateCommand, type AlarmControl, type AreasRefusal, type GateOutcome } from '../control/alarm.ts';
 import { parseLightCommand, type HomeLights } from '../control/lights.ts';
 import type { RadiatorController } from '../control/radiator.ts';
 import { parseShutterCommand, type HomeShutters } from '../control/shutters.ts';
@@ -93,7 +93,7 @@ export interface WebDeps {
   shutters?: HomeShutters;
   /** The home's alarm (PYRONIX_*), for whoever has logged in with Cloudflare Access; unset = not configured. */
   alarm?: HomeAlarm;
-  /** Its areas may be set and unset (PYRONIX_AREAS_CONTROL=on); unset = the alarm is only shown. */
+  /** Its areas may be set and unset (PYRONIX_AREAS_CONTROL=on), its gate opened (PYRONIX_GATE_OUTPUT); unset = it is only shown. */
   alarmControl?: AlarmControl;
   /** Only for the fake alarm of `npm run dev`. */
   alarmWithoutLogin?: boolean;
@@ -342,13 +342,24 @@ export function createWebServer(deps: WebDeps): Server {
     // made of it, or has said nothing for too long.
     'POST /api/alarm/areas': async (req) => {
       const { alarm, alarmControl } = deps;
-      if (!alarm || !alarmControl) throw new HttpError(404, "Comandi dell'allarme non attivi (PYRONIX_AREAS_CONTROL)");
+      if (!alarm || !alarmControl?.powers.areas) throw new HttpError(404, "Comandi dell'allarme non attivi (PYRONIX_AREAS_CONTROL)");
       const command = parseAreasCommand(await readCommand(req));
       if (!(await alarmAllowed(req, deps))) throw new HttpError(403, "Serve l'accesso con il login");
       if (!command) throw new HttpError(400, 'Comando non valido');
       const outcome = await alarmControl.run(command);
       if (outcome in ALARM_REFUSALS) throw new HttpError(...ALARM_REFUSALS[outcome as AreasRefusal]);
       return { outcome, ...alarmAnswer(alarm.look(), deps) };
+    },
+    // A person presses the gate's button: the answer says that the command went out, not that the gate moved.
+    'POST /api/alarm/gate': async (req) => {
+      const { alarm, alarmControl } = deps;
+      if (!alarm || !alarmControl || alarmControl.powers.gate === null) throw new HttpError(404, 'Comando del cancello non attivo (PYRONIX_GATE_OUTPUT)');
+      const output = parseGateCommand(await readCommand(req));
+      if (!(await alarmAllowed(req, deps))) throw new HttpError(403, "Serve l'accesso con il login");
+      if (output === null) throw new HttpError(400, 'Comando non valido');
+      const outcome = alarmControl.pressGate(output);
+      if (outcome !== 'sent') throw new HttpError(...GATE_REFUSALS[outcome]);
+      return alarmAnswer(alarm.look(), deps);
     },
     // The recirculation routine: its settings and state, for the dashboard.
     'GET /api/recirc': () => {
@@ -454,7 +465,7 @@ async function accessAllowed(req: IncomingMessage, access: WebDeps['access']): P
 /** The alarm wants the login of Cloudflare Access wherever the request comes from. */
 const alarmAllowed = async (req: IncomingMessage, deps: WebDeps): Promise<boolean> => deps.alarmWithoutLogin === true || (await accessAllowed(req, deps.access));
 
-const alarmAnswer = (view: AlarmView, deps: WebDeps): object => ({ available: true, locked: false, areasControl: deps.alarmControl !== undefined, ...view });
+const alarmAnswer = (view: AlarmView, deps: WebDeps): object => ({ available: true, locked: false, areasControl: deps.alarmControl?.powers.areas ?? false, gateOutput: deps.alarmControl?.powers.gate ?? null, ...view });
 
 const ALARM_REFUSALS: Record<AreasRefusal, [status: number, message: string]> = {
   notConnected: [409, 'La centrale non è collegata: premi «Leggi adesso»'],
@@ -462,6 +473,12 @@ const ALARM_REFUSALS: Record<AreasRefusal, [status: number, message: string]> = 
   unknownArea: [404, 'Area non trovata nella centrale'],
   notAllowed: [403, "Il codice utente dell'app non può farlo su queste aree"],
   levels: [409, 'Le centrali a livelli si possono solo leggere'],
+};
+const GATE_REFUSALS: Record<Exclude<GateOutcome, 'sent'>, [status: number, message: string]> = {
+  notConnected: ALARM_REFUSALS.notConnected,
+  busy: ALARM_REFUSALS.busy,
+  notAGate: [404, "L'uscita non è il pulsante del cancello (PYRONIX_GATE_OUTPUT)"],
+  tooSoon: [409, 'Il cancello è stato appena azionato: aspetta qualche secondo'],
 };
 
 function remoteAllowed(req: IncomingMessage, auth: WebDeps['remoteAuth']): boolean {

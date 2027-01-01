@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { AlarmControl, areasPayload, parseAreasCommand, type AreasCommand } from '../../src/control/alarm.ts';
+import { AlarmControl, areasPayload, gatePayload, parseAreasCommand, parseGateCommand, type AreasCommand } from '../../src/control/alarm.ts';
 import { silentLogger } from '../../src/log.ts';
 import { HomeAlarm } from '../../src/pyronix/alarm.ts';
 import { FakePyronix } from '../support/fake-pyronix.ts';
@@ -23,8 +23,11 @@ describe('alarm commands: what is asked and what is sent', () => {
     assert.equal(areasPayload(set([3, 0])).toString('hex'), '2d020003');
     assert.equal(areasPayload(set([0], true)).toString('hex'), '2d8100');
     assert.equal(areasPayload(unset([0, 7])).toString('hex'), '2f020007');
+    assert.equal(gatePayload(0).toString('hex'), '310001');
   });
 });
+
+const BOTH = { areas: true, gate: 0 };
 
 describe('alarm commands: on a panel', () => {
   let fake: FakePyronix;
@@ -47,7 +50,7 @@ describe('alarm commands: on a panel', () => {
     fake.mayUnset.push(1);
     url = await fake.start();
     alarm = new HomeAlarm({ systemId: fake.systemId, appPassword: fake.appPassword, userCode: fake.userCode, deviceName: 'Casa', url }, silentLogger, { retrySec: 0.02 });
-    control = new AlarmControl(alarm, silentLogger, 0.3);
+    control = new AlarmControl(alarm, BOTH, silentLogger, 0.3);
     alarm.connect();
     await until(() => alarm.look().connection === 'live', 'live');
   });
@@ -130,10 +133,44 @@ describe('alarm commands: on a panel', () => {
     await until(() => brief.look().connection === 'live', 'live');
     fake.trick = 'silent';
     // Nobody looks any more: the page was closed right after the press.
-    const sent = new AlarmControl(brief, silentLogger, 2.5).run(set([0]));
+    const sent = new AlarmControl(brief, BOTH, silentLogger, 2.5).run(set([0]));
     await new Promise((resolve) => setTimeout(resolve, 2300));
     assert.ok(fake.connected);
     assert.equal(await sent, 'unconfirmed');
     await until(() => !fake.connected, 'then it lets go');
+  });
+
+  it("presses the gate's button once, and not again for a double tap", async () => {
+    assert.equal(control.pressGate(0), 'sent');
+    assert.equal(control.pressGate(0), 'tooSoon');
+    await until(() => commands().length > 0, 'sent');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(commands(), ['310001']);
+  });
+
+  it('operates no output but the gate, and only if it goes off by itself', async () => {
+    assert.equal(control.pressGate(1), 'notAGate');
+    assert.equal(new AlarmControl(alarm, { areas: true, gate: null }, silentLogger).pressGate(0), 'notAGate');
+    await assert.rejects(new AlarmControl(alarm, { areas: false, gate: 0 }, silentLogger).run(set([0])), /are off/);
+    fake.outputs[0]!.P = 0;
+    alarm.close();
+    await until(() => !fake.connected, 'closed');
+    assert.equal(control.pressGate(0), 'notConnected');
+    alarm.connect();
+    await until(() => alarm.look().connection === 'live', 'live');
+    assert.equal(control.pressGate(0), 'notAGate', 'one that stays on');
+    assert.deepEqual(fake.sent.filter((b) => b[0] !== LOGIN), []);
+    for (const body of [null, {}, { output: '0' }, { output: null }]) assert.equal(parseGateCommand(body), null);
+  });
+
+  it('sends nothing on a connection that has gone silent: it could arrive much later', () => {
+    mock.timers.enable({ apis: ['Date'], now: Date.now() + 76_000 });
+    try {
+      assert.equal(control.pressGate(0), 'notConnected');
+      assert.equal(alarm.look().connection, 'off');
+      assert.deepEqual(commands(), []);
+    } finally {
+      mock.timers.reset();
+    }
   });
 });

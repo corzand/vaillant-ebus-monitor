@@ -205,6 +205,13 @@ describe('pyronix', () => {
     assert.throws(() => loadConfig({ PYRONIX_AREAS_CONTROL: 'on' }), /needs PYRONIX_SYSTEM_ID/);
   });
 
+  it('knows which output is the gate only when told: output 0 is one too', () => {
+    assert.equal(loadConfig(env).alarmGateOutput, null);
+    assert.equal(loadConfig({ ...env, PYRONIX_GATE_OUTPUT: '0' }).alarmGateOutput, 0);
+    for (const wrong of ['on', '256', '-1']) assert.throws(() => loadConfig({ ...env, PYRONIX_GATE_OUTPUT: wrong }), /number of an output/);
+    assert.throws(() => loadConfig({ PYRONIX_GATE_OUTPUT: '0' }), /needs PYRONIX_SYSTEM_ID/);
+  });
+
   it('sends the credentials to PyronixCloud only, and never writes them in an error', () => {
     assert.equal(loadConfig({ ...env, ACCESS_AUD: '', PYRONIX_URL: 'ws://127.0.0.1:8093' }).pyronix!.url, 'ws://127.0.0.1:8093');
     assert.throws(() => loadConfig({ ...env, PYRONIX_URL: 'ws://127.0.0.1:8093.example.org' }), /only for a fake cloud/);

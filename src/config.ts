@@ -130,6 +130,11 @@ export interface Config {
    */
   alarmAreasControl: boolean;
   /**
+   * PYRONIX_GATE_OUTPUT: the number of the alarm's output that is the gate's button, which the dashboard may press
+   * when a person asks (src/control/alarm.ts); null = the outputs are only shown. Needs PYRONIX_*.
+   */
+  alarmGateOutput: number | null;
+  /**
    * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
    * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
    * Unset = not recognised.
@@ -208,6 +213,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     shuttersControl: shuttersControl(env),
     pyronix: pyronixConfig(env),
     alarmAreasControl: alarmAreasControl(env),
+    alarmGateOutput: alarmGateOutput(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
     resident: residentConfig(env),
@@ -458,6 +464,14 @@ function alarmAreasControl(env: NodeJS.ProcessEnv): boolean {
   if (env['PYRONIX_AREAS_CONTROL'] !== 'on') return false;
   if (!env['PYRONIX_SYSTEM_ID']) throw new Error('PYRONIX_AREAS_CONTROL=on needs PYRONIX_SYSTEM_ID, PYRONIX_APP_PASSWORD and PYRONIX_USER_CODE');
   return true;
+}
+
+function alarmGateOutput(env: NodeJS.ProcessEnv): number | null {
+  const output = env['PYRONIX_GATE_OUTPUT'];
+  if (!output) return null;
+  if (!/^\d{1,3}$/.test(output) || Number(output) > 255) throw new Error(`PYRONIX_GATE_OUTPUT: expected the number of an output, 0 to 255, got "${output}"`);
+  if (!env['PYRONIX_SYSTEM_ID']) throw new Error('PYRONIX_GATE_OUTPUT needs PYRONIX_SYSTEM_ID, PYRONIX_APP_PASSWORD and PYRONIX_USER_CODE');
+  return Number(output);
 }
 
 const PYRONIX_CLOUD = 'wss://app.pyronixcloud.com';

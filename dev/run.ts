@@ -100,6 +100,7 @@ if (process.env['PYRONIX_SYSTEM_ID'] === undefined) {
   process.env['PYRONIX_APP_PASSWORD'] = fakePyronix.appPassword;
   process.env['PYRONIX_USER_CODE'] = fakePyronix.userCode;
   process.env['PYRONIX_AREAS_CONTROL'] ??= 'on';
+  process.env['PYRONIX_GATE_OUTPUT'] ??= '0';
 }
 const dbPath = process.env['DB_PATH'];
 

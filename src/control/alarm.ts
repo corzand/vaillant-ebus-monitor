@@ -3,9 +3,10 @@ import type { HomeAlarm } from '../pyronix/alarm.ts';
 import type { AlarmArea, AreaState, PanelView } from '../pyronix/documents.ts';
 
 /**
- * The alarm's areas, set and unset from the dashboard (PYRONIX_AREAS_CONTROL=on), one or several together. Only
- * when a person asks: nothing here runs by itself, and a command is never sent twice. This is the only code that
- * makes commands for the panel, and only the two of `areasPayload`.
+ * The alarm's areas, set and unset from the dashboard (PYRONIX_AREAS_CONTROL=on), one or several together, and the
+ * gate's button, which is an output of the panel (PYRONIX_GATE_OUTPUT). Only when a person asks: nothing here runs
+ * by itself, and a command is never sent twice. This is the only code that makes commands for the panel, and only
+ * those of `areasPayload` and `gatePayload`.
  */
 
 export interface AreasCommand {
@@ -27,6 +28,15 @@ export function parseAreasCommand(body: unknown): AreasCommand | null {
 /** As the phone's app writes them: 0x2D sets, 0x2F unsets, then how many areas (0x80 = also with something open) and which. */
 export const areasPayload = ({ action, areas, force }: AreasCommand): Buffer =>
   Buffer.from([action === 'set' ? 0x2d : 0x2f, areas.length | (force ? 0x80 : 0), ...[...areas].sort((a, b) => a - b)]);
+
+/** The gate's output as the dashboard sends it, which must be the configured one; null for anything else. */
+export function parseGateCommand(body: unknown): number | null {
+  const output = typeof body === 'object' && body !== null ? (body as Record<string, unknown>)['output'] : null;
+  return typeof output === 'number' ? output : null;
+}
+
+/** 0x31 switches an output on; a timed one goes off by itself. Known from the phone's app only: nobody has written of trying it. */
+export const gatePayload = (output: number): Buffer => Buffer.of(0x31, output, 1);
 
 export type AreasOutcome =
   /** The panel says so, area by area; an area just set may still be counting down. */
@@ -62,26 +72,61 @@ export function areasOutcome(command: AreasCommand, before: PanelView, after: Pa
 }
 
 const CONFIRM_SEC = 20;
+/** A second press stops a gate that moves: one that follows this soon is a double tap, or a request sent again. */
+const GATE_PAUSE_MS = 10_000;
+
+/** What may be commanded; the rest of the alarm is only shown. */
+export interface AlarmPowers {
+  areas: boolean;
+  /** The output of the gate's button; null = none. */
+  gate: number | null;
+}
+
+/** What became of a press of the gate's button. The panel does not say whether anything moved. */
+export type GateOutcome = 'sent' | 'notConnected' | 'busy' | 'notAGate' | 'tooSoon';
 
 export class AlarmControl {
   private readonly alarm: HomeAlarm;
   private readonly log: Logger;
   private readonly confirmSec: number;
+  readonly powers: AlarmPowers;
   private busy = false;
+  private gateMs = -Infinity;
 
-  constructor(alarm: HomeAlarm, log: Logger, confirmSec = CONFIRM_SEC) {
+  constructor(alarm: HomeAlarm, powers: AlarmPowers, log: Logger, confirmSec = CONFIRM_SEC) {
     this.alarm = alarm;
+    this.powers = powers;
     this.log = log;
     this.confirmSec = confirmSec;
   }
 
   /** Sends a person's command to the panel, which must be connected: that person is looking at it as it is now. */
   async run(command: AreasCommand): Promise<AreasOutcome | AreasRefusal> {
+    if (!this.powers.areas) throw new Error('area commands are off');
     if (this.busy) return 'busy';
     this.busy = true;
     const result = await this.areas(command).finally(() => (this.busy = false));
     this.log(result === 'done' || result === 'already' ? 'info' : 'warn', 'alarm command', { ...command, result });
     return result;
+  }
+
+  /** Presses the gate's button for a person who is looking at the alarm as it is now. */
+  pressGate(output: number): GateOutcome {
+    const result = this.gate(output);
+    this.log(result === 'sent' ? 'info' : 'warn', 'gate command', { output, result });
+    return result;
+  }
+
+  private gate(output: number): GateOutcome {
+    if (this.busy) return 'busy';
+    const panel = this.alarm.livePanel();
+    if (!panel) return 'notConnected';
+    // One that stays on is not a button: this app would leave it on.
+    if (output !== this.powers.gate || !panel.outputs.some((o) => o.id === output && o.pulseSec !== null)) return 'notAGate';
+    if (Date.now() - this.gateMs < GATE_PAUSE_MS) return 'tooSoon';
+    if (!this.alarm.send(gatePayload(output))) return 'notConnected';
+    this.gateMs = Date.now();
+    return 'sent';
   }
 
   private async areas(command: AreasCommand): Promise<AreasOutcome | AreasRefusal> {

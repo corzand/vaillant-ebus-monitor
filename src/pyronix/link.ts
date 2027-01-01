@@ -10,6 +10,8 @@ import { cloudFailure, cloudMessage, cloudReply, FrameBuffer, FrameCodec, Handsh
 const LOGIN_MS = 45_000;
 /** The cloud sends a sign of life every 51 s or so. */
 const SILENCE_MS = 130_000;
+/** After this long without one a command does not go out: on a connection that is gone it could still arrive, much later. */
+const DEAF_MS = 75_000;
 /** The heartbeat: with the login and the goodbye, all that this sends to a panel by itself. */
 const HEARTBEAT = Buffer.from(' ');
 
@@ -31,6 +33,7 @@ export class PanelLink {
   private stage: 'cloud' | 'handshake' | 'panel' | 'over' = 'cloud';
   private asked = new Set<string>();
   private timer: NodeJS.Timeout;
+  private heardMs = 0;
 
   constructor(config: PyronixConfig, events: LinkEvents) {
     this.config = config;
@@ -48,6 +51,10 @@ export class PanelLink {
   /** Sends the panel a command, once; false = not connected, and nothing was sent. */
   send(command: Buffer): boolean {
     if (this.stage !== 'panel' || !this.records.complete || this.socket.readyState !== WebSocket.OPEN) return false;
+    if (Date.now() - this.heardMs > DEAF_MS) {
+      this.finish(new PyronixError('offline', 'the cloud went silent'));
+      return false;
+    }
     this.socket.send(this.codec.frame('D', command));
     return true;
   }
@@ -74,6 +81,7 @@ export class PanelLink {
 
   private receive(text: string): void {
     if (this.over()) return;
+    this.heardMs = Date.now();
     try {
       if (/^\s$/.test(text)) {
         if (this.stage === 'panel') this.socket.send(this.codec.frame('D', HEARTBEAT));

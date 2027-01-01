@@ -82,13 +82,19 @@ export class HomeAlarm {
     return this.live ? this.panel : null;
   }
 
+  /** Sends the panel a person's command, once and only from src/control/alarm.ts; false = nothing was sent. */
+  send(payload: Buffer): boolean {
+    if (this.waiting || !this.link?.send(payload)) return false;
+    this.pressedTs = now();
+    return true;
+  }
+
   /**
-   * Sends the panel a person's command, only from src/control/alarm.ts, and waits for what `outcome` makes of what
-   * the panel says next. It goes out once, whatever happens: `unconfirmed` = it may have taken effect.
+   * The same, and waits for what `outcome` makes of what the panel says next: `unconfirmed` = it may have taken
+   * effect.
    */
   async command<T>(payload: Buffer, outcome: (panel: PanelView) => T | null, waitSec: number): Promise<T | 'unconfirmed' | 'notSent'> {
-    if (this.waiting || !this.link?.send(payload)) return 'notSent';
-    this.pressedTs = now();
+    if (!this.send(payload)) return 'notSent';
     let timer: NodeJS.Timeout | undefined;
     try {
       return await new Promise((resolve) => {

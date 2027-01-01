@@ -128,9 +128,11 @@ const radiatorMotion =
 const lights = config.hue ? new HomeLights(config.hue, config.lightsControl, log) : undefined;
 // The RTS shutters of a TaHoma, next to them: moved only with TAHOMA_SHUTTERS_CONTROL=on.
 const shutters = config.tahoma ? new HomeShutters(db, config.tahoma, config.shuttersControl, log) : undefined;
-// The alarm, read through PyronixCloud when a person asks; its areas are set and unset only with PYRONIX_AREAS_CONTROL=on.
+// The alarm, read through PyronixCloud when a person asks; its areas are set and unset only with PYRONIX_AREAS_CONTROL=on,
+// and the gate's button is pressed only with PYRONIX_GATE_OUTPUT.
 const alarm = config.pyronix ? new HomeAlarm(config.pyronix, log) : undefined;
-const alarmControl = alarm && config.alarmAreasControl ? new AlarmControl(alarm, log) : undefined;
+const alarmPowers = { areas: config.alarmAreasControl, gate: config.alarmGateOutput };
+const alarmControl = alarm && (alarmPowers.areas || alarmPowers.gate !== null) ? new AlarmControl(alarm, alarmPowers, log) : undefined;
 
 const jobs = new Jobs({
   db,
@@ -249,7 +251,7 @@ server.listen(config.httpPort, () =>
     radiatorControl: radiatorControl ? (radiatorControl.getSettings().enabled ? 'on' : 'off in the dashboard') : 'off',
     lights: lights ? (lights.control ? 'hue, control on' : 'hue, shown only') : 'off',
     shutters: shutters ? (shutters.control ? 'tahoma, control on' : 'tahoma, listed only') : 'off',
-    alarm: alarm ? (alarmControl ? 'pyronix, areas control on' : 'pyronix, read only') : 'off',
+    alarm: alarm ? `pyronix, ${alarmControl ? `commands: ${[alarmPowers.areas && 'areas', alarmPowers.gate !== null && 'gate'].filter(Boolean).join('+')}` : 'read only'}` : 'off',
     awaySwitch: away ? `outlet ${config.strip!.awayOutlet}` : 'none',
     presenceQuestion: Boolean(question),
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',
