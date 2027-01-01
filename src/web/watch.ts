@@ -2,12 +2,14 @@ import { compressorOn, type AnalysisColumn } from '../analytics/process-row.ts';
 import { HOME_TIME_ZONE } from '../analytics/time.ts';
 import type { UnixSeconds } from '../analytics/types.ts';
 import { RADIATOR_ON_W } from '../tuya/summary.ts';
-import type { RequestBlock, RequestResult } from '../control/recirc.ts';
+import type { RadiatorBlock } from '../control/radiator.ts';
+import type { RequestBlock } from '../control/recirc.ts';
 import type { OverviewAnswer, Problem } from './overview.ts';
+import { HEAT_MIN, type CommandResult, type WatchCommand } from './watch-commands.ts';
 
 /**
- * `/api/watch`: the home on the wrist, for the Zepp OS app in `watch/`. GET reads; POST gives the only
- * command the watch has, hot water now, and answers with the home after it.
+ * `/api/watch`: the home on the wrist, for the Zepp OS app in `watch/`. GET reads; POST gives one of the
+ * few commands the watch has (watch-commands.ts) and answers with the home after it.
  *
  * The rows arrive ready to draw: the watch app only paints them, so what it shows changes with a
  * deploy, without installing it again. Short texts: they cross Bluetooth and fit a round screen.
@@ -21,14 +23,25 @@ export interface WatchRow {
   value: string;
   detail?: string;
   tone: WatchTone;
+  /** The command that goes with it, inside its card. */
+  button?: WatchButton;
 }
 
-/** The command on offer, with its words. */
-export interface WatchAction {
+/**
+ * A command on offer, with all its words: the app shows it and sends `command` back, knowing nothing else
+ * of it. So new ones come with a deploy.
+ */
+export interface WatchButton {
+  command: WatchCommand;
   label: string;
-  /** Asked on the screen before sending it. */
-  confirm: string;
-  /** Why it cannot be given now, shown in place of the button; absent: it can. */
+  /** Its colour: something starts, something stops, or neither. */
+  tone: 'go' | 'stop' | 'plain';
+  /** Asked on the screen before sending, with the word that confirms; absent: one touch is enough. */
+  confirm?: string;
+  yes?: string;
+  /** Shown while it is on its way. */
+  busy: string;
+  /** Why it cannot be given now: the button stays, grey, with this below. Absent: it can. */
   off?: string;
 }
 
@@ -37,22 +50,28 @@ export interface WatchAnswer {
   v: 1;
   /** Time of day of the answer, "14:32". */
   at: string;
+  /** Above the rows: hot water. Absent when the app cannot switch the pump. */
+  button?: WatchButton;
   rows: WatchRow[];
-  /** Hot water now; absent when the app cannot switch the pump. */
-  action?: WatchAction;
   /** After a command: how it went. */
   outcome?: { done: boolean; message: string };
 }
 
-/** The body of the POST. */
-export const HOT_WATER = 'hot_water';
-
 /** What the overview does not carry. */
 export interface WatchExtras {
   /** The recirculation routine; null = not available. */
-  recirc: { enabled: boolean; running: boolean; pipeTemp: number | null; stuck: boolean; request: { block: RequestBlock | null; waitSec: number } } | null;
+  recirc: { enabled: boolean; running: boolean; byWatch: boolean; pipeTemp: number | null; stuck: boolean; request: { block: RequestBlock | null; waitSec: number } } | null;
+  /** The electric radiator's routine, `offTs` its last "off"; null = not available. */
+  radiator: { running: boolean; boostUntil: UnixSeconds | null; target: number; block: RadiatorBlock | null; offTs: UnixSeconds | null } | null;
+  /** The "away" switch; null = there is none. */
+  away: { outSince: UnixSeconds | null } | null;
   /** The bathroom's temperature, null when old or not read. */
   bathTemp: number | null;
+}
+
+export interface CommandOutcome {
+  command: WatchCommand;
+  result: CommandResult;
 }
 
 /** A bus reading older than this is not "now". */
@@ -93,9 +112,13 @@ const kw = (v: number) => `${number(v, 2)} kW`;
 
 const clock = new Intl.DateTimeFormat('it-IT', { timeZone: HOME_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const timeOf = (ts: UnixSeconds) => clock.format(new Date(ts * 1000));
+const day = new Intl.DateTimeFormat('it-IT', { timeZone: HOME_TIME_ZONE, day: '2-digit', month: '2-digit' });
+
+type Recirc = NonNullable<WatchExtras['recirc']>;
+type Radiator = NonNullable<WatchExtras['radiator']>;
 
 /** Why hot water cannot be asked now, or could not. */
-function blockText(block: RequestBlock, { pipeTemp, request }: NonNullable<WatchExtras['recirc']>): string {
+function pumpBlock(block: RequestBlock, { pipeTemp, request }: Recirc): string {
   switch (block) {
     case 'off':
       return 'Routine del ricircolo spenta';
@@ -106,29 +129,84 @@ function blockText(block: RequestBlock, { pipeTemp, request }: NonNullable<Watch
     case 'warm':
       return pipeTemp === null ? 'Il tubo è già caldo' : `Il tubo è già caldo: ${degrees(pipeTemp)}`;
     case 'pause':
-      return `Pausa tra due giri: ancora ${Math.max(1, Math.ceil(request.waitSec / 60))} min`;
+      return `In pausa per altri ${Math.max(1, Math.ceil(request.waitSec / 60))} min`;
   }
 }
 
-function outcomeOf(result: RequestResult | 'late', recirc: NonNullable<WatchExtras['recirc']>): { done: boolean; message: string } {
-  if (result === 'started') return { done: true, message: 'Pompa accesa: acqua calda in 2–4 minuti' };
-  if (result === 'failed') return { done: false, message: 'La presa della pompa non risponde' };
-  if (result === 'late') return { done: false, message: 'La presa tarda a rispondere: aggiorna tra poco' };
-  return { done: false, message: blockText(result, recirc) };
+function pumpButton(recirc: Recirc): WatchButton {
+  if (recirc.byWatch) return { command: 'hot_water_stop', label: 'Ferma la pompa', tone: 'stop', busy: 'Spengo la pompa…' };
+  const { block } = recirc.request;
+  return {
+    command: 'hot_water',
+    label: 'Acqua calda adesso',
+    tone: 'go',
+    confirm: 'Accendo la pompa del ricircolo?',
+    yes: 'Accendi',
+    busy: 'Accendo la pompa…',
+    ...(block ? { off: pumpBlock(block, recirc) } : {}),
+  };
 }
 
-/** `promise`, or `late` when it takes longer than `ms`: the watch waits only so long (the work goes on). */
-export async function orLate<T>(promise: Promise<T>, ms: number): Promise<T | 'late'> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([promise, new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ms)))]);
-  } finally {
-    clearTimeout(timer);
+/** Why the radiator cannot be asked to heat now, or could not. */
+function radiatorBlock(block: RadiatorBlock, { target }: Radiator): string {
+  switch (block) {
+    case 'off':
+      return 'Routine del termosifone spenta';
+    case 'running':
+      return 'Il termosifone è già acceso';
+    case 'long':
+      return 'Spento dopo 90 minuti: controlla il sensore';
+    case 'no_temp':
+      return 'Manca la temperatura del bagno';
+    case 'warm':
+      return `Bagno già ai ${degrees(target)} impostati`;
   }
 }
 
-/** `result`: of the hot water just asked, if it was. */
-export function watchAnswer(o: OverviewAnswer, extras: WatchExtras, result?: RequestResult | 'late'): WatchAnswer {
+function radiatorButton(radiator: Radiator): WatchButton {
+  if (radiator.boostUntil !== null) return { command: 'radiator_stop', label: 'Ferma', tone: 'stop', busy: 'Spengo il termosifone…' };
+  const { block } = radiator;
+  return {
+    command: 'radiator',
+    label: `Scalda ${HEAT_MIN} min`,
+    tone: 'go',
+    confirm: `Scaldo il bagno per ${HEAT_MIN} minuti?`,
+    yes: 'Scalda',
+    busy: 'Accendo il termosifone…',
+    ...(block ? { off: radiatorBlock(block, radiator) } : {}),
+  };
+}
+
+function outcomeOf({ command, result }: CommandOutcome, { recirc, radiator }: WatchExtras): { done: boolean; message: string } {
+  const yes = (message: string) => ({ done: true, message });
+  const no = (message: string) => ({ done: false, message });
+  if (result === 'late') return no('Tarda a rispondere: aggiorna tra poco');
+  switch (command) {
+    case 'hot_water':
+      if (result === 'started') return yes('Pompa accesa: acqua calda in 2–4 minuti');
+      return no(result === 'failed' || !recirc ? 'La presa della pompa non risponde' : pumpBlock(result as RequestBlock, recirc));
+    case 'hot_water_stop':
+      if (result === 'stopped') return yes('Pompa spenta');
+      return no(result === 'stuck' ? 'La pompa non si spegne: continuo a provare' : 'La pompa si era già fermata');
+    case 'radiator':
+      if (result === 'started') return yes(`Termosifone acceso${radiator?.boostUntil ? `, al massimo fino alle ${timeOf(radiator.boostUntil)}` : ''}`);
+      return no(result === 'failed' || !radiator ? 'Il termosifone non risponde' : radiatorBlock(result as RadiatorBlock, radiator));
+    case 'radiator_stop':
+      if (result === 'stopped') return yes('Termosifone spento');
+      return no(result === 'failed' ? 'Il termosifone non risponde: continuo a provare' : 'Il termosifone si era già fermato');
+    case 'going_out':
+      return result === 'done' ? yes('Fuori casa: il termosifone non scalda') : no('La ciabatta non risponde');
+    case 'back_home':
+      return result === 'done' ? yes('In casa: il termosifone segue gli orari') : no('La ciabatta non risponde');
+  }
+}
+
+/** Since when, short: the time today, the day too before. */
+const sinceText = (ts: UnixSeconds, now: UnixSeconds) => (day.format(ts * 1000) === day.format(now * 1000) ? `dalle ${timeOf(ts)}` : `dal ${day.format(ts * 1000)}, ${timeOf(ts)}`);
+
+/** `outcome`: of the command just given, if there was one. */
+export function watchAnswer(o: OverviewAnswer, extras: WatchExtras, outcome?: CommandOutcome): WatchAnswer {
+  const { recirc, radiator, away } = extras;
   const rows: WatchRow[] = [];
 
   // Problems first, and only when there are any.
@@ -139,6 +217,49 @@ export function watchAnswer(o: OverviewAnswer, extras: WatchExtras, result?: Req
       value: views.length === 1 ? '1 avviso' : `${views.length} avvisi`,
       detail: views.slice(0, 2).map((p) => p.text).join(' · ') + (views.length > 2 ? '…' : ''),
       tone: views.some((p) => p.tone === 'bad') ? 'bad' : 'warn',
+    });
+  }
+
+  // Then what can be commanded, close at hand.
+  if (recirc) {
+    const { enabled, running, pipeTemp, stuck } = recirc;
+    rows.push({
+      label: 'Tubo acqua calda',
+      value: degrees(pipeTemp),
+      detail: stuck ? 'pompa non si spegne' : running ? 'pompa accesa' : enabled ? 'pompa ferma' : 'routine spenta',
+      tone: stuck ? 'bad' : running ? 'on' : 'off',
+    });
+  }
+
+  if (extras.bathTemp !== null || o.radiator || radiator) {
+    const { powerW = null, on: relay = null, lastReadingTs = null } = o.radiator ?? {};
+    // The plug is read once a minute: what it drew before our own "off" is not "now".
+    const fresh = !radiator || radiator.offTs === null || (lastReadingTs !== null && lastReadingTs > radiator.offTs);
+    const heating = fresh && powerW !== null && powerW >= RADIATOR_ON_W;
+    const lit = heating || Boolean(radiator?.running);
+    const until = radiator?.boostUntil ? ` fino alle ${timeOf(radiator.boostUntil)}` : '';
+    rows.push({
+      label: 'Bagno',
+      value: degrees(extras.bathTemp),
+      ...(o.radiator || radiator
+        ? { detail: lit ? (until ? `scalda${until}` : 'termosifone che scalda') : until ? `termosifone pronto${until}` : powerW === null ? 'termosifone: nessun dato' : relay === false ? 'termosifone spento' : 'termosifone fermo' }
+        : {}),
+      tone: lit ? 'on' : 'off',
+      ...(radiator ? { button: radiatorButton(radiator) } : {}),
+    });
+  }
+
+  if (away) {
+    const { outSince } = away;
+    rows.push({
+      label: 'Presenza',
+      value: outSince === null ? 'In casa' : 'Fuori casa',
+      ...(outSince === null ? {} : { detail: sinceText(outSince, o.now) }),
+      tone: 'off',
+      button:
+        outSince === null
+          ? { command: 'going_out', label: 'Usciamo', tone: 'plain', busy: 'Segno che siete fuori…' }
+          : { command: 'back_home', label: 'Siamo tornati', tone: 'plain', busy: 'Segno che siete in casa…' },
     });
   }
 
@@ -175,43 +296,13 @@ export function watchAnswer(o: OverviewAnswer, extras: WatchExtras, result?: Req
     });
   }
 
-  if (extras.recirc) {
-    const { enabled, running, pipeTemp, stuck } = extras.recirc;
-    rows.push({
-      label: 'Tubo acqua calda',
-      value: degrees(pipeTemp),
-      detail: stuck ? 'pompa non si spegne' : running ? 'pompa accesa' : enabled ? 'pompa ferma' : 'routine spenta',
-      tone: stuck ? 'bad' : running ? 'on' : 'off',
-    });
-  }
-
-  if (extras.bathTemp !== null || o.radiator) {
-    const { powerW = null, on: relay = null } = o.radiator ?? {};
-    const heating = powerW !== null && powerW >= RADIATOR_ON_W;
-    rows.push({
-      label: 'Bagno',
-      value: degrees(extras.bathTemp),
-      ...(o.radiator ? { detail: heating ? 'termosifone che scalda' : powerW === null ? 'termosifone: nessun dato' : relay === false ? 'termosifone spento' : 'termosifone fermo' } : {}),
-      tone: heating ? 'on' : 'off',
-    });
-  }
-
   rows.push({ label: 'Esterna', value: degrees(reading?.['outdoorTemp']), tone: 'off' });
 
-  const { recirc } = extras;
   return {
     v: 1,
     at: timeOf(o.now),
+    ...(recirc ? { button: pumpButton(recirc) } : {}),
     rows,
-    ...(recirc
-      ? {
-          action: {
-            label: 'Acqua calda adesso',
-            confirm: 'Accendo la pompa del ricircolo?',
-            ...(recirc.request.block ? { off: blockText(recirc.request.block, recirc) } : {}),
-          },
-        }
-      : {}),
-    ...(recirc && result ? { outcome: outcomeOf(result, recirc) } : {}),
+    ...(outcome ? { outcome: outcomeOf(outcome, extras) } : {}),
   };
 }

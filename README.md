@@ -31,8 +31,8 @@ L'app legge l'API HTTP di ebusd solo con `GET` e non pubblica mai su MQTT. Le un
 | `MODULATION_TEST=on` | una prova di 4 giorni di curva, temperatura giorno e attivazione ambiente, poi il ritorno ai valori di prima |
 | `RECIRC_CONTROL=on` | fuori dal bus: l'interruttore della presa Tuya della pompa di ricircolo dell'acqua calda (`TUYA_RECIRC_*`, o la sua presa sulla ciabatta `TUYA_STRIP_*`), e nient'altro. Serve anche accendere la routine dalla dashboard (Acqua calda), dove si cambiano le regole. Con la routine accesa, un giro si può chiedere anche [dall'orologio](docs/orologio.md) |
 | `DHW_OUTLET_GUARD=on` | fuori dal bus: riaccende la presa del bollitore sulla ciabatta (`TUYA_STRIP_DHW_OUTLET`) se la trova spenta, e manda un'email. Può solo accendere, mai spegnere |
-| `RADIATOR_CONTROL=on` | fuori dal bus: il relè dello Shelly del termosifone elettrico (`SHELLY_RADIATOR_HOST`), e nient'altro. Ogni accensione ha un timer di 15 minuti nello Shelly, che spegne da solo se l'app non la rinnova, e nessuna dura più di 90 minuti. Serve anche accendere la routine dalla dashboard (Riscaldamento), dove si scelgono temperatura e orari |
-| `TUYA_STRIP_AWAY_OUTLET` | fuori dal bus: una presa vuota della ciabatta usata come interruttore «fuori casa», per esempio con un assistente vocale: finché è accesa la routine del termosifone non scalda. L'app può solo spegnerla, quando vede di nuovo movimento in bagno, mai accenderla |
+| `RADIATOR_CONTROL=on` | fuori dal bus: il relè dello Shelly del termosifone elettrico (`SHELLY_RADIATOR_HOST`), e nient'altro. Ogni accensione ha un timer di 15 minuti nello Shelly, che spegne da solo se l'app non la rinnova, e nessuna dura più di 90 minuti. Serve anche accendere la routine dalla dashboard (Riscaldamento), dove si scelgono temperatura e orari. Con la routine accesa, mezz'ora di calore si può chiedere anche [dall'orologio](docs/orologio.md) |
+| `TUYA_STRIP_AWAY_OUTLET` | fuori dal bus: una presa vuota della ciabatta usata come interruttore «fuori casa», per esempio con un assistente vocale: finché è accesa la routine del termosifone non scalda. Da sola l'app può solo spegnerla, quando vede di nuovo movimento in bagno; la accende soltanto chi preme «Usciamo» [sull'orologio](docs/orologio.md) |
 
 Ogni scrittore accetta solo i propri comandi esatti e controlla l'esito di ogni scrittura. `RESTART_TEST` e `MODULATION_TEST` erano prove fatte su un impianto preciso, con i suoi valori di partenza: leggi il codice prima di attivarle sul tuo. Scrivere sulla centralina è a tuo rischio.
 
@@ -62,7 +62,7 @@ EBUSD_URL=http://localhost:8080 npm run snapshot    # legge una volta tutto il c
 - [`docs/deploy.md`](docs/deploy.md): l'app, la replica Litestream e l'aggiornamento automatico da GHCR. La CI costruisce l'immagine arm64 come `ghcr.io/<utente>/<repository>`. Nei file di [`deploy/`](deploy/) e in `docs/deploy.md` sostituisci `OWNER/vaillant-ebus-monitor` con il tuo.
 - [`docs/ripristino.md`](docs/ripristino.md): ripristino dopo un guasto.
 - [`docs/accesso-remoto.md`](docs/accesso-remoto.md): accesso da fuori casa con un tunnel Cloudflare e Cloudflare Access.
-- [`docs/orologio.md`](docs/orologio.md): l'app per gli orologi Amazfit (Zepp OS), con un solo comando: acqua calda adesso.
+- [`docs/orologio.md`](docs/orologio.md): l'app per gli orologi Amazfit (Zepp OS), con pochi comandi: acqua calda, termosifone, usciamo / siamo tornati.
 
 La configurazione arriva da variabili d'ambiente ([`src/config.ts`](src/config.ts), esempio in [`deploy/.env.example`](deploy/.env.example)). Imposta `WEATHER_LATITUDE` e `WEATHER_LONGITUDE` sulla tua zona: il valore predefinito è solo un esempio.
 

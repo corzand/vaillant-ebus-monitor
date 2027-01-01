@@ -41,9 +41,9 @@ describe('watch answer', () => {
   });
 
   it('takes the command on offer and how the last one went', () => {
-    const action = { label: 'Acqua calda adesso', confirm: 'Accendo?' };
+    const button = { command: 'hot_water', label: 'Acqua calda adesso', tone: 'go', confirm: 'Accendo?', yes: 'Accendi', busy: 'Accendo…' };
     const outcome = { done: true, message: 'Pompa accesa' };
-    assert.deepEqual(answerOf({ status: 200, body: { ...body, action, outcome } }), { at: '15:07', rows: body.rows, action, outcome });
+    assert.deepEqual(answerOf({ status: 200, body: { ...body, button, outcome } }), { at: '15:07', rows: body.rows, button, outcome });
   });
 
   it('says what to do when there are none', () => {

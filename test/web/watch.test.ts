@@ -7,15 +7,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Acquisition, Health } from '../../src/acquisition/acquisition.ts';
 import { TimeKeeper } from '../../src/acquisition/time-keeper.ts';
+import { AwaySwitch } from '../../src/control/away.ts';
+import { RadiatorController } from '../../src/control/radiator.ts';
 import { RecircController } from '../../src/control/recirc.ts';
 import { silentLogger } from '../../src/log.ts';
+import { DEFAULT_SETTINGS as RADIATOR_DEFAULTS } from '../../src/radiator/settings.ts';
 import { DEFAULT_SETTINGS } from '../../src/recirc/settings.ts';
 import type { PlugReader } from '../../src/tuya/reader.ts';
 import { openDb, type Db } from '../../src/store/db.ts';
 import { Store } from '../../src/store/store.ts';
 import type { OverviewAnswer, Problem } from '../../src/web/overview.ts';
 import { createWebServer } from '../../src/web/server.ts';
-import { orLate, watchAnswer, type WatchExtras } from '../../src/web/watch.ts';
+import { orLate, WATCH_COMMANDS } from '../../src/web/watch-commands.ts';
+import { watchAnswer, type CommandOutcome, type WatchExtras } from '../../src/web/watch.ts';
 
 // Thursday 10 December 2026, 15:07 in Rome.
 const NOW = Date.UTC(2026, 11, 10, 14, 7) / 1000;
@@ -32,7 +36,12 @@ const overview = (over: Partial<OverviewAnswer> = {}): OverviewAnswer =>
     radiator: { powerW: 0, on: true, lastReadingTs: NOW - 20, todayKwh: 0.5, yesterdayKwh: null },
     ...over,
   }) as unknown as OverviewAnswer;
-const EXTRAS: WatchExtras = { recirc: { enabled: true, running: false, pipeTemp: 31.24, stuck: false, request: { block: null, waitSec: 0 } }, bathTemp: 21.31 };
+const EXTRAS: WatchExtras = {
+  recirc: { enabled: true, running: false, byWatch: false, pipeTemp: 31.24, stuck: false, request: { block: null, waitSec: 0 } },
+  radiator: { running: false, boostUntil: null, target: 21.5, block: null, offTs: null },
+  away: { outSince: null },
+  bathTemp: 21.31,
+};
 const row = (o: OverviewAnswer, label: string, extras = EXTRAS) => watchAnswer(o, extras).rows.find((r) => r.label === label);
 
 describe('watch rows', () => {
@@ -41,14 +50,21 @@ describe('watch rows', () => {
       v: 1,
       at: '15:07',
       rows: [
+        { label: 'Tubo acqua calda', value: '31,2 °C', detail: 'pompa ferma', tone: 'off' },
+        {
+          label: 'Bagno',
+          value: '21,3 °C',
+          detail: 'termosifone fermo',
+          tone: 'off',
+          button: { command: 'radiator', label: 'Scalda 30 min', tone: 'go', confirm: 'Scaldo il bagno per 30 minuti?', yes: 'Scalda', busy: 'Accendo il termosifone…' },
+        },
+        { label: 'Presenza', value: 'In casa', tone: 'off', button: { command: 'going_out', label: 'Usciamo', tone: 'plain', busy: 'Segno che siete fuori…' } },
         { label: 'Pompa di calore', value: '0,62 kW', detail: 'mandata 27,1 °C · oggi 6,2 kWh', tone: 'on' },
         { label: 'Fotovoltaico oggi', value: '4,2 kWh', detail: 'casa 12,3 kWh · alle 13:15', tone: 'on' },
         { label: 'Bollitore', value: '0,41 kW', detail: 'oggi 1,8 kWh', tone: 'on' },
-        { label: 'Tubo acqua calda', value: '31,2 °C', detail: 'pompa ferma', tone: 'off' },
-        { label: 'Bagno', value: '21,3 °C', detail: 'termosifone fermo', tone: 'off' },
         { label: 'Esterna', value: '5,3 °C', tone: 'off' },
       ],
-      action: { label: 'Acqua calda adesso', confirm: 'Accendo la pompa del ricircolo?' },
+      button: { command: 'hot_water', label: 'Acqua calda adesso', tone: 'go', confirm: 'Accendo la pompa del ricircolo?', yes: 'Accendi', busy: 'Accendo la pompa…' },
     });
   });
 
@@ -82,7 +98,7 @@ describe('watch rows', () => {
   });
 
   it('follows the recirculation pump and the radiator', () => {
-    const recirc = (over: object): WatchExtras => ({ ...EXTRAS, recirc: { enabled: true, running: false, pipeTemp: null, stuck: false, request: { block: null, waitSec: 0 }, ...over } });
+    const recirc = (over: object): WatchExtras => ({ ...EXTRAS, recirc: { ...EXTRAS.recirc!, pipeTemp: null, ...over } });
     assert.deepEqual(row(overview(), 'Tubo acqua calda', recirc({ running: true })), { label: 'Tubo acqua calda', value: '—', detail: 'pompa accesa', tone: 'on' });
     assert.equal(row(overview(), 'Tubo acqua calda', recirc({ enabled: false }))!.detail, 'routine spenta');
     assert.equal(row(overview(), 'Tubo acqua calda', recirc({ stuck: true, running: true }))!.tone, 'bad');
@@ -90,25 +106,63 @@ describe('watch rows', () => {
     assert.deepEqual([row(heating, 'Bagno')!.detail, row(heating, 'Bagno')!.tone], ['termosifone che scalda', 'on']);
   });
 
-  it('offers hot water, or says why not now', () => {
-    const answer = (block: NonNullable<WatchExtras['recirc']>['request']['block'], waitSec = 0) =>
-      watchAnswer(overview(), { ...EXTRAS, recirc: { ...EXTRAS.recirc!, request: { block, waitSec } } });
-    assert.equal(answer(null).action!.off, undefined);
-    assert.equal(answer('warm').action!.off, 'Il tubo è già caldo: 31,2 °C');
-    assert.equal(answer('running').action!.off, 'La pompa è già accesa');
-    assert.equal(answer('pause', 421).action!.off, 'Pausa tra due giri: ancora 8 min');
-    assert.equal(answer('off').action!.off, 'Routine del ricircolo spenta');
-    assert.match(answer('stuck').action!.off!, /non si spegne/);
-    assert.equal(watchAnswer(overview(), { ...EXTRAS, recirc: null }).action, undefined);
+  it('offers hot water, says why not now, and stops what the watch had started', () => {
+    const answer = (block: NonNullable<WatchExtras['recirc']>['request']['block'], over: object = {}) =>
+      watchAnswer(overview(), { ...EXTRAS, recirc: { ...EXTRAS.recirc!, request: { block, waitSec: 421 }, ...over } }).button!;
+    assert.equal(answer(null).off, undefined);
+    assert.equal(answer('warm').off, 'Il tubo è già caldo: 31,2 °C');
+    assert.equal(answer('pause').off, 'In pausa per altri 8 min');
+    assert.equal(answer('off').off, 'Routine del ricircolo spenta');
+    assert.match(answer('stuck').off!, /non si spegne/);
+    const routine = answer('running', { running: true });
+    assert.deepEqual([routine.command, routine.off], ['hot_water', 'La pompa è già accesa'], 'a run of the routine is left alone');
+    const ours = answer('running', { running: true, byWatch: true });
+    assert.deepEqual([ours.command, ours.off, ours.confirm], ['hot_water_stop', undefined, undefined]);
+    assert.equal(watchAnswer(overview(), { ...EXTRAS, recirc: null }).button, undefined);
   });
 
-  it('tells how the command went', () => {
-    const outcome = (result: Parameters<typeof watchAnswer>[2]) => watchAnswer(overview(), EXTRAS, result).outcome;
-    assert.equal(outcome(undefined), undefined);
-    assert.deepEqual(outcome('started'), { done: true, message: 'Pompa accesa: acqua calda in 2–4 minuti' });
-    assert.deepEqual(outcome('warm'), { done: false, message: 'Il tubo è già caldo: 31,2 °C' });
-    assert.deepEqual(outcome('failed'), { done: false, message: 'La presa della pompa non risponde' });
-    assert.match(outcome('late')!.message, /aggiorna tra poco/);
+  it('offers to heat the bathroom, says why not now, and stops it', () => {
+    const bath = (over: object, o = overview()) => row(o, 'Bagno', { ...EXTRAS, radiator: { ...EXTRAS.radiator!, ...over } })!;
+    const off = (block: string) => bath({ block }).button!.off;
+    assert.equal(off('warm'), 'Bagno già ai 21,5 °C impostati');
+    assert.equal(off('running'), 'Il termosifone è già acceso');
+    assert.equal(off('no_temp'), 'Manca la temperatura del bagno');
+    assert.equal(off('off'), 'Routine del termosifone spenta');
+    assert.match(off('long')!, /controlla il sensore/);
+    const on = bath({ running: true, boostUntil: NOW + 1800 });
+    assert.deepEqual([on.detail, on.tone, on.button!.command, on.button!.off], ['scalda fino alle 15:37', 'on', 'radiator_stop', undefined]);
+    assert.equal(bath({ boostUntil: NOW + 1800 }).detail, 'termosifone pronto fino alle 15:37', 'warm enough for now');
+    // Just switched off: the last reading of the plug still says it heats.
+    const drawing = overview({ radiator: { powerW: 480, on: true, lastReadingTs: NOW - 20, todayKwh: 1, yesterdayKwh: null } });
+    assert.equal(bath({ offTs: NOW - 5 }, drawing).detail, 'termosifone fermo');
+    assert.equal(bath({ offTs: NOW - 60 }, drawing).detail, 'termosifone che scalda');
+    assert.equal(row(overview(), 'Bagno', { ...EXTRAS, radiator: null })!.button, undefined);
+  });
+
+  it('says who is at home, and since when they are out', () => {
+    const out = (since: number) => row(overview(), 'Presenza', { ...EXTRAS, away: { outSince: since } })!;
+    assert.deepEqual(out(NOW - 3600), { label: 'Presenza', value: 'Fuori casa', detail: 'dalle 14:07', tone: 'off', button: { command: 'back_home', label: 'Siamo tornati', tone: 'plain', busy: 'Segno che siete in casa…' } });
+    assert.equal(out(NOW - 86_400).detail, 'dal 09/12, 15:07');
+    assert.equal(row(overview(), 'Presenza', { ...EXTRAS, away: null }), undefined);
+  });
+
+  it('tells how each command went', () => {
+    const extras: WatchExtras = { ...EXTRAS, radiator: { ...EXTRAS.radiator!, boostUntil: NOW + 1800 } };
+    const outcome = (command: CommandOutcome['command'], result: CommandOutcome['result']) => watchAnswer(overview(), extras, { command, result }).outcome!;
+    assert.equal(watchAnswer(overview(), EXTRAS).outcome, undefined);
+    assert.deepEqual(outcome('hot_water', 'started'), { done: true, message: 'Pompa accesa: acqua calda in 2–4 minuti' });
+    assert.deepEqual(outcome('hot_water', 'warm'), { done: false, message: 'Il tubo è già caldo: 31,2 °C' });
+    assert.deepEqual(outcome('hot_water', 'failed'), { done: false, message: 'La presa della pompa non risponde' });
+    assert.deepEqual(outcome('hot_water_stop', 'stopped'), { done: true, message: 'Pompa spenta' });
+    assert.match(outcome('hot_water_stop', 'stuck').message, /continuo a provare/);
+    assert.deepEqual(outcome('radiator', 'started'), { done: true, message: 'Termosifone acceso, al massimo fino alle 15:37' });
+    assert.deepEqual(outcome('radiator', 'failed'), { done: false, message: 'Il termosifone non risponde' });
+    assert.deepEqual(outcome('radiator', 'warm'), { done: false, message: 'Bagno già ai 21,5 °C impostati' });
+    assert.deepEqual(outcome('radiator_stop', 'stopped'), { done: true, message: 'Termosifone spento' });
+    assert.equal(outcome('radiator_stop', 'failed').done, false);
+    assert.equal(outcome('going_out', 'done').done, true);
+    assert.deepEqual(outcome('back_home', 'failed'), { done: false, message: 'La ciabatta non risponde' });
+    for (const command of WATCH_COMMANDS) assert.deepEqual(outcome(command, 'late'), { done: false, message: 'Tarda a rispondere: aggiorna tra poco' });
   });
 
   it('waits for a slow plug only so long', async () => {
@@ -118,7 +172,7 @@ describe('watch rows', () => {
   });
 
   it('leaves out what is not configured', () => {
-    const labels = watchAnswer(overview({ house: null, dhw: null, radiator: null }), { recirc: null, bathTemp: null }).rows.map((r) => r.label);
+    const labels = watchAnswer(overview({ house: null, dhw: null, radiator: null }), { recirc: null, radiator: null, away: null, bathTemp: null }).rows.map((r) => r.label);
     assert.deepEqual(labels, ['Pompa di calore', 'Esterna']);
   });
 
@@ -127,10 +181,11 @@ describe('watch rows', () => {
       assert.ok(r.value.length <= 14, r.value);
       assert.ok((r.detail ?? '').length <= 60, r.detail);
     }
-    for (const block of ['off', 'stuck', 'running', 'warm', 'pause'] as const) {
-      const { action } = watchAnswer(overview(), { ...EXTRAS, recirc: { ...EXTRAS.recirc!, request: { block, waitSec: 3600 } } });
-      assert.ok(action!.off!.length <= 45, action!.off);
-      assert.ok(action!.label.length <= 20 && action!.confirm.length <= 45);
+    const pump = (['off', 'stuck', 'running', 'warm', 'pause'] as const).map((block) => watchAnswer(overview(), { ...EXTRAS, recirc: { ...EXTRAS.recirc!, request: { block, waitSec: 3600 } } }).button!);
+    const bath = (['off', 'running', 'long', 'no_temp', 'warm'] as const).map((block) => row(overview(), 'Bagno', { ...EXTRAS, radiator: { ...EXTRAS.radiator!, block } })!.button!);
+    for (const b of [...pump, ...bath]) {
+      assert.ok(b.off!.length <= 45, b.off);
+      assert.ok(b.label.length <= 20 && b.confirm!.length <= 45 && b.busy.length <= 45, b.label);
     }
   });
 });
@@ -141,7 +196,10 @@ describe('/api/watch', () => {
   let server: Server;
   let base: string;
   let control: RecircController;
-  const commands: boolean[] = [];
+  let radiator: RadiatorController;
+  /** What was switched: the pump, the radiator and the "away" outlet. */
+  const commands: string[] = [];
+  let awayOn: boolean | null = false;
   const HEALTHY: Health = { ok: true, clockSynced: true, busDown: false, lastSuccessAgeSec: 5, lastFlushError: null };
   const verifier = (token: string, who: string) => ({ verify: async (t: string) => (t === token ? who : null) });
   const ask = (path: string, token?: string, method = 'GET', body?: string, headers: Record<string, string> = { 'content-type': 'application/json' }) =>
@@ -162,7 +220,30 @@ describe('/api/watch', () => {
       motionStreaming: () => true,
       notifier: { send: async () => {} },
       log: silentLogger,
-      switchPump: async (on) => (commands.push(on), on),
+      switchPump: async (on) => (commands.push(`pump ${on}`), on),
+    });
+    const away = new AwaySwitch({
+      db,
+      strip: {
+        awayOn: () => awayOn,
+        turnOnAway: async () => (commands.push('away true'), (awayOn = true)),
+        turnOffAway: async () => (commands.push('away false'), (awayOn = false)),
+      },
+      lastMotion: () => null,
+      log: silentLogger,
+    });
+    const at = () => Math.floor(Date.now() / 1000);
+    radiator = new RadiatorController({
+      db,
+      on: async () => (commands.push('radiator true'), 900),
+      off: async () => void commands.push('radiator false'),
+      isOn: async () => true,
+      reader: { status: () => ({ lastReadingTs: null, lastReading: null, failuresInARow: 0, lastError: null }), exclusive: (fn) => fn() },
+      room: () => ({ lastTs: at(), lastTemp: 18, changedTs: at(), battery: 80, failuresInARow: 0, lastError: null }),
+      lastMotion: () => null,
+      away,
+      notifier: { send: async () => {} },
+      log: silentLogger,
     });
     server = createWebServer({
       db,
@@ -175,6 +256,8 @@ describe('/api/watch', () => {
       access: verifier('dashboard.token', 'me@example.com'),
       watchAccess: verifier('watch.token', 'abc.access'),
       recircControl: control,
+      radiatorControl: radiator,
+      away,
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -191,7 +274,7 @@ describe('/api/watch', () => {
     assert.equal(r.status, 200);
     const body = (await r.json()) as { v: number; rows: { label: string }[] };
     assert.equal(body.v, 1);
-    assert.equal(body.rows[0]!.label, 'Pompa di calore');
+    assert.equal(body.rows[0]!.label, 'Tubo acqua calda');
     assert.equal((await ask('/api/watch', 'dashboard.token')).status, 200);
     assert.equal((await fetch(`${base}/api/watch`)).status, 200);
     assert.equal((await ask('/api/watch')).status, 403);
@@ -208,34 +291,81 @@ describe('/api/watch', () => {
     for (const method of ['PUT', 'DELETE', 'PATCH']) assert.equal((await ask('/api/watch', 'watch.token', method)).status, 403, method);
   });
 
-  it('gives hot water to who may ask, once, and only as asked', async () => {
-    const post = async (token?: string, body = HOT_WATER, headers?: Record<string, string>) => {
-      const r = await ask('/api/watch', token, 'POST', body, headers);
-      return { status: r.status, body: r.status === 200 ? ((await r.json()) as any) : null };
-    };
+  const post = async (token?: string, body = HOT_WATER, headers?: Record<string, string>) => {
+    const r = await ask('/api/watch', token, 'POST', body, headers);
+    return { status: r.status, body: r.status === 200 ? ((await r.json()) as any) : null };
+  };
+  const give = async (command: string) => (await post('watch.token', JSON.stringify({ command }))).body;
+  const rowOf = (answer: any, label: string) => answer.rows.find((r: any) => r.label === label);
+
+  it('takes commands only from who may give them, and only those it knows', async () => {
     assert.equal((await post()).status, 403);
     assert.equal((await post('forged.token')).status, 403);
-    assert.equal((await post('watch.token', '{"command":"off"}')).status, 400);
-    assert.equal((await post('watch.token', 'null')).status, 400);
+    for (const body of ['{"command":"off"}', '{"command":"toString"}', '{"command":["hot_water"]}', '{}', 'null']) assert.equal((await post('watch.token', body)).status, 400, body);
     assert.equal((await post('watch.token', HOT_WATER, { 'content-type': 'text/plain' })).status, 415);
     assert.equal((await post('watch.token', HOT_WATER, { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' })).status, 403);
+    assert.deepEqual(commands, []);
+  });
 
-    const off = await post('watch.token');
-    assert.deepEqual([off.status, off.body.outcome], [200, { done: false, message: 'Routine del ricircolo spenta' }]);
-    assert.deepEqual(commands, [], 'nothing switched so far');
+  it('switches nothing while the routines are off', async () => {
+    assert.deepEqual((await give('hot_water')).outcome, { done: false, message: 'Routine del ricircolo spenta' });
+    assert.deepEqual((await give('radiator')).outcome, { done: false, message: 'Routine del termosifone spenta' });
+    assert.equal((await give('hot_water_stop')).outcome.done, false);
+    assert.equal((await give('radiator_stop')).outcome.done, false);
+    assert.deepEqual(commands, []);
+  });
 
+  it('gives hot water once, and stops it', async () => {
     await control.update({ ...DEFAULT_SETTINGS, enabled: true }, Math.floor(Date.now() / 1000));
     const read = (await (await ask('/api/watch', 'watch.token')).json()) as any;
-    assert.deepEqual(read.action, { label: 'Acqua calda adesso', confirm: 'Accendo la pompa del ricircolo?' });
-    assert.equal(read.outcome, undefined, 'reading starts nothing');
-    assert.deepEqual(commands, []);
+    assert.deepEqual([read.button.command, read.button.off, read.outcome], ['hot_water', undefined, undefined]);
+    assert.deepEqual(commands, [], 'reading starts nothing');
 
-    const on = await post('watch.token');
-    assert.equal(on.body.v, 1);
-    assert.equal(on.body.outcome.done, true);
-    assert.equal(on.body.action.off, 'La pompa è già accesa');
-    assert.equal(on.body.rows.find((r: any) => r.label === 'Tubo acqua calda').detail, 'pompa accesa');
-    assert.deepEqual((await post('watch.token')).body.outcome, { done: false, message: 'La pompa è già accesa' });
-    assert.deepEqual(commands, [true]);
+    const on = await give('hot_water');
+    assert.equal(on.v, 1);
+    assert.equal(on.outcome.done, true);
+    assert.equal(on.button.command, 'hot_water_stop');
+    assert.equal(rowOf(on, 'Tubo acqua calda').detail, 'pompa accesa');
+    assert.deepEqual((await give('hot_water')).outcome, { done: false, message: 'La pompa è già accesa' });
+    assert.deepEqual(commands, ['pump true']);
+
+    const off = await give('hot_water_stop');
+    assert.deepEqual([off.outcome, off.button.off], [{ done: true, message: 'Pompa spenta' }, 'In pausa per altri 10 min']);
+    assert.deepEqual(commands, ['pump true', 'pump false']);
+  });
+
+  it('heats the bathroom, stops it, and follows who goes out and comes back', async () => {
+    commands.length = 0;
+    // No hours at all: whatever heats was asked for, whenever the tests run.
+    await radiator.update({ ...RADIATOR_DEFAULTS, workdays: [], holidays: [], enabled: true }, Math.floor(Date.now() / 1000));
+    const on = await give('radiator');
+    assert.equal(on.outcome.done, true);
+    assert.equal(rowOf(on, 'Bagno').button.command, 'radiator_stop');
+    const off = await give('radiator_stop');
+    assert.deepEqual([off.outcome.message, rowOf(off, 'Bagno').button.command], ['Termosifone spento', 'radiator']);
+    assert.deepEqual(commands, ['radiator true', 'radiator false']);
+
+    await give('radiator');
+    commands.length = 0;
+    const out = await give('going_out');
+    assert.deepEqual([out.outcome.done, rowOf(out, 'Presenza').value], [true, 'Fuori casa']);
+    assert.deepEqual(commands, ['away true', 'radiator false'], 'the radiator goes off at once');
+    const back = await give('back_home');
+    assert.deepEqual([back.outcome.done, rowOf(back, 'Presenza').value], [true, 'In casa']);
+    assert.deepEqual(commands, ['away true', 'radiator false', 'away false']);
+  });
+
+  it('refuses a command for what is not there', async () => {
+    const tk = new TimeKeeper(() => true);
+    const bare = createWebServer({ db, store: new Store(db, {}, tk, { maxPendingSec: 3600 }), acquisition: { health: () => HEALTHY, latest: () => undefined } as unknown as Acquisition, catalog: {}, timeKeeper: tk, staticDir: dir, log: silentLogger });
+    await new Promise<void>((resolve) => bare.listen(0, '127.0.0.1', resolve));
+    try {
+      for (const command of WATCH_COMMANDS) {
+        const r = await fetch(`http://127.0.0.1:${(bare.address() as AddressInfo).port}/api/watch`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ command }) });
+        assert.equal(r.status, 404, command);
+      }
+    } finally {
+      await new Promise<void>((resolve) => bare.close(() => resolve()));
+    }
   });
 });

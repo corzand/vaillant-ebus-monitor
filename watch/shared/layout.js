@@ -9,18 +9,27 @@
 /** @typedef {{ x: number, y: number, w: number, h: number }} Box */
 /** @typedef {Box & { kind: 'text', text: string, size: number, color: number }} TextItem */
 /** @typedef {Box & { kind: 'card', radius: number, color: number }} CardItem */
-/** @typedef {'refresh' | 'ask' | 'confirm' | 'cancel'} Press What a button does (page/index.js). */
-/** @typedef {Box & { kind: 'button', press: Press, text: string, size: number, radius: number, color: number, pressed: number }} ButtonItem */
+/** @typedef {import('./link.js').Button} Button */
+/**
+ * What a button does (page/index.js): `command` gives `button`, asking first when it says so; `none`: grey, nothing.
+ * @typedef {'refresh' | 'command' | 'confirm' | 'cancel' | 'none'} Press
+ */
+/** @typedef {Box & { kind: 'button', press: Press, button?: Button, text: string, size: number, radius: number, textColor: number, color: number, pressed: number }} ButtonItem */
 /** @typedef {Box & { kind: 'end' }} EndItem An empty line that keeps the last item off the edge. */
 /** @typedef {TextItem | CardItem | ButtonItem | EndItem} Item */
 /** @typedef {import('./link.js').Row} Row */
-/** @typedef {import('./link.js').Action} Action */
 /**
- * `message` with its `tone` (default: a warning); `asking`: the confirmation of `action`, alone on the screen.
- * @typedef {{ at?: string | undefined, rows?: Row[] | undefined, action?: Action | undefined, message?: string | undefined, tone?: string | undefined, asking?: boolean, busy: boolean }} View
+ * `button` stands above the rows; `message` has a `tone` (default: a warning); `asking`: the command to
+ * confirm, alone on the screen.
+ * @typedef {{ at?: string | undefined, rows?: Row[] | undefined, button?: Button | undefined, message?: string | undefined, tone?: string | undefined, asking?: Button | null, busy: boolean }} View
  */
 
-export const COLORS = { background: 0x000000, card: 0x1b242c, soft: 0xb4c2cc, strong: 0xf2f6fa, button: 0x26425a, pressed: 0x3a5f80, command: 0x1f6b4f, commandPressed: 0x2c9069 }
+export const COLORS = { background: 0x000000, card: 0x1b242c, soft: 0xb4c2cc, strong: 0xf2f6fa, faint: 0x8796a1 }
+/** Each tone of a command: at rest and while pressed. An unknown one is plain. */
+const PLAIN = { color: 0x26425a, pressed: 0x3a5f80 }
+/** @type {Record<string, { color: number, pressed: number }>} */
+const BUTTONS = { go: { color: 0x1f6b4f, pressed: 0x2c9069 }, stop: { color: 0x7d2f2b, pressed: 0xa5443e }, plain: PLAIN }
+const GREY = { color: 0x2a3238, pressed: 0x2a3238 }
 /** @type {Record<string, number>} */
 const TONES = { on: 0x7ae4bb, off: COLORS.strong, warn: 0xffc857, bad: 0xff8f85 }
 
@@ -41,23 +50,24 @@ export function layout(screen, view, measure) {
   const centred = (w) => ({ x: Math.round((width - w) / 2), w })
 
   const side = centred(Math.round(width * (round ? 0.8 : 0.92)))
-  /** @param {Press} press @param {string} text @param {number} y @param {number} share @param {boolean} [command] @returns {ButtonItem} */
-  const button = (press, text, y, share, command) => {
+  /** @param {Press} press @param {string} text @param {number} y @param {number} share @returns {ButtonItem} */
+  const button = (press, text, y, share) => {
     const h = px(76)
-    const colors = command ? { color: COLORS.command, pressed: COLORS.commandPressed } : { color: COLORS.button, pressed: COLORS.pressed }
-    return { kind: 'button', press, ...centred(Math.round(width * share)), y, h, text, size: px(28), radius: Math.round(h / 2), ...colors }
+    return { kind: 'button', press, ...centred(Math.round(width * share)), y, h, text, size: px(28), radius: Math.round(h / 2), textColor: COLORS.strong, ...PLAIN }
   }
+  /** A command: its button, grey when it cannot be given. @param {Button} b @param {number} y @param {number} share @returns {ButtonItem} */
+  const command = (b, y, share) =>
+    b.off ? { ...button('none', b.label, y, share), ...GREY, textColor: COLORS.faint } : { ...button('command', b.label, y, share), ...(BUTTONS[b.tone] ?? PLAIN), button: b }
 
-  if (view.asking && view.action) {
-    // Nothing else on the screen, and the button that sends lower than the one that opened it: a
-    // double touch does not get through.
+  if (view.asking) {
+    // Nothing else on the screen. Its button may come up right under the finger: the page lets a moment pass.
     const size = px(32)
     const box = centred(Math.round(width * 0.7))
-    const h = measure(view.action.confirm, size, box.w)
+    const h = measure(view.asking.confirm ?? '', size, box.w)
     const first = Math.round(height * 0.5)
     return [
-      { kind: 'text', ...box, y: Math.round(first - px(28) - h), h, text: view.action.confirm, size, color: COLORS.strong },
-      button('confirm', 'Accendi', first, 0.56, true),
+      { kind: 'text', ...box, y: Math.round(first - px(28) - h), h, text: view.asking.confirm ?? '', size, color: COLORS.strong },
+      { ...button('confirm', view.asking.yes ?? 'Sì', first, 0.56), ...(BUTTONS[view.asking.tone] ?? PLAIN) },
       button('cancel', 'Annulla', first + px(76) + px(14), 0.56),
     ]
   }
@@ -79,37 +89,42 @@ export function layout(screen, view, measure) {
     y += h + px(14)
   }
 
-  if (view.rows && view.action) {
-    const { label, off } = view.action
-    if (!off) {
-      items.push(button('ask', label, y, 0.72, true))
-      y += px(76) + px(14)
-    } else if (!view.message) {
-      // Why not now, in place of the button; after a command its outcome already says it.
+  if (view.rows && view.button) {
+    items.push(command(view.button, y, 0.72))
+    y += px(76)
+    // The outcome of a refused command says the same.
+    if (view.button.off && view.button.off !== view.message) {
       const size = px(24)
-      const box = centred(Math.round(width * 0.66))
-      const h = Math.max(px(32), measure(off, size, box.w))
-      items.push({ kind: 'text', ...box, y, h, text: off, size, color: COLORS.soft })
-      y += h + px(14)
+      const box = centred(Math.round(width * 0.7))
+      const h = Math.max(px(32), measure(view.button.off, size, box.w))
+      items.push({ kind: 'text', ...box, y: y + px(4), h, text: view.button.off, size, color: COLORS.soft })
+      y += px(4) + h
     }
+    y += px(14)
   }
 
   for (const row of view.rows ?? []) {
     const top = y
-    /** @type {TextItem[]} */
-    const texts = []
+    /** @type {(TextItem | ButtonItem)[]} */
+    const inside = []
     /** @param {string} text @param {number} size @param {number} color @param {number} least */
     const line = (text, size, color, least) => {
       const h = Math.max(least, measure(text, size, inner.w))
-      texts.push({ kind: 'text', ...inner, y, h, text, size, color })
+      inside.push({ kind: 'text', ...inner, y, h, text, size, color })
       y += h
     }
     y += px(12)
     line(row.label, px(24), COLORS.soft, px(32))
     line(row.value, px(42), TONES[row.tone] ?? COLORS.strong, px(54))
     if (row.detail) line(row.detail, px(24), COLORS.soft, px(32))
+    if (row.button) {
+      y += px(8)
+      inside.push(command(row.button, y, 0.56))
+      y += px(76)
+      if (row.button.off) line(row.button.off, px(24), COLORS.soft, px(32))
+    }
     y += px(12)
-    items.push({ kind: 'card', ...side, y: top, h: y - top, radius: px(26), color: COLORS.card }, ...texts)
+    items.push({ kind: 'card', ...side, y: top, h: y - top, radius: px(26), color: COLORS.card }, ...inside)
     y += px(10)
   }
 

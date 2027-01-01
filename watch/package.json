@@ -1,9 +1,9 @@
 {
   "name": "pdc-watch",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "The home on the wrist: a Zepp OS mini app that reads /api/watch and can ask it for hot water",
+  "description": "The home on the wrist: a Zepp OS mini app that reads /api/watch and gives the commands it offers",
   "scripts": {
     "build": "npx --yes @zeppos/zeus-cli@1.10.3 build",
     "login": "npx --yes @zeppos/zeus-cli@1.10.3 login",
