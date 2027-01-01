@@ -28,6 +28,7 @@ import type { Store } from '../store/store.ts';
 import { accessToken } from './access-jwt.ts';
 import { bathTemps, type HueTemperature } from '../hue/temperature.ts';
 import type { RecircInputs } from '../recirc/inputs.ts';
+import { parseLightCommand, type HomeLights } from '../control/lights.ts';
 import type { RadiatorController } from '../control/radiator.ts';
 import type { RecircController } from '../control/recirc.ts';
 import type { AwaySwitch } from '../control/away.ts';
@@ -81,6 +82,8 @@ export interface WebDeps {
   question?: Pick<PresenceQuestion, 'pending' | 'checkSec'>;
   /** The electric radiator's routine (RADIATOR_CONTROL=on); unset = not available. */
   radiatorControl?: RadiatorController;
+  /** The lights of the Hue bridge, shown and (HUE_LIGHTS_CONTROL=on) switched; unset = no bridge. */
+  lights?: HomeLights;
 }
 
 /** Above this span, series come from the hourly aggregates (keeps charts fast on the phone and the Pi). */
@@ -126,7 +129,7 @@ const CONTENT_TYPES: Record<string, string> = {
 /**
  * Dashboard and JSON API. Nothing here writes to the bus. `POST /api/notes` writes a note into the
  * app's own database; the commands (`readCommand`) are the settings of the two routines, "heat now" on
- * the radiator and the watch's few, each carried out by its controller within its own limits.
+ * the radiator, the lights and the watch's few, each carried out by its controller within its own limits.
  */
 export function createWebServer(deps: WebDeps): Server {
   const processKeys = new Set(metricsOf(deps.catalog, 'process').map(([k]) => k));
@@ -272,6 +275,22 @@ export function createWebServer(deps: WebDeps): Server {
       if (!control.getSettings().enabled) throw new HttpError(409, 'La routine è spenta: attivala prima');
       await control.boost(minutes, nowSec());
       return { status: control.status(nowSec()) };
+    },
+    // The home's lights, room by room, as the Hue bridge has them now.
+    'GET /api/lights': async () => {
+      const { lights } = deps;
+      if (!lights) return { available: false, control: false, rooms: [] };
+      return { available: true, control: lights.control, rooms: await bridgeAnswer(deps, lights.rooms()) };
+    },
+    // One command of a person to a light, a room or a scene: see parseLightCommand.
+    'POST /api/lights': async (req) => {
+      const { lights } = deps;
+      if (!lights?.control) throw new HttpError(404, 'Comandi delle luci non attivi (HUE_LIGHTS_CONTROL)');
+      const command = parseLightCommand(await readCommand(req));
+      if (!command) throw new HttpError(400, 'Comando non valido');
+      const result = await bridgeAnswer(deps, lights.run(command));
+      if (result === 'unknown') throw new HttpError(404, 'Luce, stanza o scena non trovata nel Bridge Hue');
+      return { result };
     },
     // The recirculation routine: its settings and state, for the dashboard.
     'GET /api/recirc': () => {
@@ -584,10 +603,20 @@ function requireRadiatorControl(deps: WebDeps): RadiatorController {
   return deps.radiatorControl;
 }
 
+/** What the Hue bridge answers, or a 502: the page says so, and the log why. */
+async function bridgeAnswer<T>(deps: WebDeps, work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (err) {
+    deps.log('warn', 'hue bridge: lights not read or not switched', { error: (err as Error).message });
+    throw new HttpError(502, 'Il Bridge Hue non risponde');
+  }
+}
+
 /**
- * The body of a request that changes what the app does (the recirculation and radiator routines): JSON from the
+ * The body of a request that changes what the app does (the routines, the lights): JSON from the
  * dashboard itself. A page of another site can send a form or a beacon (text/plain) without asking,
- * not a JSON request: so that one cannot turn the routine on or off.
+ * not a JSON request: so that one cannot turn a routine or a light on or off.
  */
 async function readCommand(req: IncomingMessage): Promise<unknown> {
   if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'Serve una richiesta JSON');
