@@ -10,7 +10,8 @@
  * - a fake Shelly with the electric radiator on port 8096, with the same 7 days; its routine can be turned
  *   on in the dashboard, and from its first command the radiator and the bathroom follow it;
  * - a fake Hue bridge with the bathroom's sensor on port 8095, with the same 7 days of temperatures, and a
- *   few lamps in three rooms that can be switched in the dashboard (Casa).
+ *   few lamps in three rooms that can be switched in the dashboard (Casa);
+ * - a fake TaHoma with three RTS shutters on port 8094, next to the lamps.
  * Delete ./data/dev.db to regenerate the history.
  */
 import { existsSync, mkdirSync } from 'node:fs';
@@ -29,6 +30,7 @@ import { DHW_DEVICE, RADIATOR_DEVICE, RECIRC_DEVICE, storePlugReading } from '..
 import { storeBathTemp } from '../src/hue/temperature.ts';
 import { storeMotion, storePipeTemp } from '../src/recirc/store.ts';
 import { FakeHue } from '../test/support/fake-hue.ts';
+import { FakeTahoma } from '../test/support/fake-tahoma.ts';
 import { FakeShelly } from '../test/support/fake-shelly.ts';
 import { FakeTuyaPlug } from '../test/support/fake-tuya.ts';
 import { openDb, transaction } from '../src/store/db.ts';
@@ -81,6 +83,13 @@ const fakeHue = new FakeHue();
 if (process.env['HUE_BRIDGE'] === undefined) process.env['HUE_LIGHTS_CONTROL'] ??= 'on';
 process.env['HUE_BRIDGE'] ??= `http://127.0.0.1:${FAKE_HUE_PORT}`;
 process.env['HUE_KEY'] ??= fakeHue.key;
+const FAKE_TAHOMA_PORT = 8094;
+const fakeTahoma = new FakeTahoma();
+if (process.env['TAHOMA_HOST'] === undefined) {
+  process.env['TAHOMA_HOST'] = `http://127.0.0.1:${FAKE_TAHOMA_PORT}`;
+  process.env['TAHOMA_TOKEN'] = fakeTahoma.token;
+  process.env['TAHOMA_SHUTTERS_CONTROL'] ??= 'on';
+}
 const dbPath = process.env['DB_PATH'];
 
 const now = Math.floor(Date.now() / 1000);
@@ -290,6 +299,7 @@ async function startFakePlug(): Promise<void> {
   await fakePump.start(FAKE_PUMP_PORT);
   await fakeShelly.start(FAKE_SHELLY_PORT);
   await fakeHue.start(FAKE_HUE_PORT);
+  await fakeTahoma.start(FAKE_TAHOMA_PORT);
   console.log(`Fake Hue bridge on 127.0.0.1:${FAKE_HUE_PORT}`);
   console.log(`Fake plugs on 127.0.0.1:${FAKE_PLUG_PORT} (water heater), :${FAKE_PUMP_PORT} (recirculation) and :${FAKE_SHELLY_PORT} (Shelly, electric radiator)`);
 }
