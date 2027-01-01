@@ -5,12 +5,12 @@ import { tahomaCall, type TahomaConfig } from '../tahoma/client.ts';
 import { MOVES, readShutters, type Move, type Shutter } from '../tahoma/shutters.ts';
 
 /**
- * The RTS shutters, moved from the dashboard (TAHOMA_SHUTTERS_CONTROL=on): open, stop, close and "my", one
+ * The RTS shutters, moved from the dashboard (TAHOMA_SHUTTERS_CONTROL=on): open, stop and close, one
  * shutter at a time. Only when a person asks: nothing here runs by itself. This is the only code that sends
  * the TaHoma anything but a GET, and only the body of `actionFor`.
  *
- * "stop" and "my" are the same button of an RTS remote: a shutter that is already still may take either as
- * "go to your favourite position".
+ * On an RTS remote "stop" is the "my" button: a shutter that is already still may take it as "go to your
+ * favourite position".
  */
 
 export interface ShutterCommand {

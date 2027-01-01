@@ -84,7 +84,7 @@
           <li>Il TaHoma non ha persiane RTS.</li>
         {/each}
       </ul>
-      <p class="hint">Le persiane non dicono dove sono: qui c'è solo l'ultimo comando di quest'app, non quelli del telecomando. “My” le porta alla posizione preferita, e “Ferma” può fare lo stesso se la persiana è già ferma.</p>
+      <p class="hint">Le persiane non dicono dove sono: qui c'è solo l'ultimo comando di quest'app, non quelli del telecomando. “Ferma” è il tasto “my” del telecomando: premuto su una persiana già ferma, può portarla alla posizione preferita.</p>
     {/if}
   </section>
 {/if}
@@ -127,7 +127,7 @@
 
   .moves {
     display: grid;
-    grid-template-columns: repeat(4, minmax(4.8em, 1fr));
+    grid-template-columns: repeat(3, minmax(4.8em, 1fr));
     gap: 8px;
   }
 
@@ -145,7 +145,7 @@
   @media (max-width: 640px) {
     .moves {
       width: 100%;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
     .moves button {

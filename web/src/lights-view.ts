@@ -46,11 +46,18 @@ export const shining = (l: Light): boolean => l.on && l.reachable;
 
 const average = (values: number[]): number => Math.round(values.reduce((a, v) => a + v, 0) / values.length);
 
-/** Where the slider of some lights stands: 0 when they are all off, null when none can be dimmed. */
+const dimmedOn = (l: Light): boolean => shining(l) && l.brightness !== null;
+
+/** Whether the slider of some lights shows a light that is on. */
+export const lit = (lights: readonly Light[]): boolean => lights.some(dimmedOn);
+
+/**
+ * Where the slider of some lights stands, 1–100: with none on, at the brightness they come back on with.
+ * Null when none can be dimmed.
+ */
 export function level(lights: readonly Light[]): number | null {
-  if (!lights.some((l) => l.brightness !== null)) return null;
-  const on = lights.filter((l) => shining(l) && l.brightness !== null).map((l) => l.brightness!);
-  return on.length > 0 ? average(on) : 0;
+  const shown = lit(lights) ? lights.filter(dimmedOn) : lights.filter((l) => l.brightness !== null);
+  return shown.length > 0 ? average(shown.map((l) => l.brightness!)) : null;
 }
 
 /** "Tutte spente", "1 accesa su 3", "Accesa"…, and the lights without power. */
@@ -64,8 +71,8 @@ export function describeRoom({ lights }: Pick<Room, 'lights'>): string {
   return lost > 0 ? `${state}, ${lost} senza corrente` : state;
 }
 
-/** The command of a slider let go at `value`: its zero is "off". */
-export const slideTo = (target: { light: string } | { room: string }, value: number): LightCommand => (value < 1 ? { ...target, on: false } : { ...target, brightness: Math.min(100, Math.round(value)) });
+/** The command of a slider let go at `value`: a brightness, never "off", which is the switch's. */
+export const slideTo = (target: { light: string } | { room: string }, value: number): LightCommand => ({ ...target, brightness: Math.min(100, Math.max(1, Math.round(value))) });
 
 /** What the command acts on: a newer command to the same target replaces one still waiting. */
 export const targetOf = (c: LightCommand): string => ('light' in c ? `light ${c.light}` : 'room' in c ? `room ${c.room}` : `scene ${c.scene}`);
@@ -77,7 +84,7 @@ export function applyCommand(rooms: readonly Room[], c: LightCommand): Room[] {
     if (!mine) return room;
     const scenes = room.scenes.map((s) => ({ ...s, active: 'scene' in c && s.id === c.scene }));
     if ('scene' in c) return { ...room, scenes };
-    const someOn = room.lights.some((l) => shining(l) && l.brightness !== null);
+    const someOn = lit(room.lights);
     const lights = room.lights.map((l) => {
       if (!l.reachable || ('light' in c && l.id !== c.light)) return l;
       if ('on' in c) return { ...l, on: c.on };

@@ -1,6 +1,6 @@
 /** The shutters of the "Casa" section: their buttons, and the one thing known of each. Pure: the tests import this file directly. */
 
-export type Move = 'open' | 'stop' | 'close' | 'my';
+export type Move = 'open' | 'stop' | 'close';
 
 export interface LastMove {
   move: Move;
@@ -25,7 +25,6 @@ export const MOVES: readonly { move: Move; label: string; done: string }[] = [
   { move: 'open', label: 'Apri', done: 'apri' },
   { move: 'stop', label: 'Ferma', done: 'ferma' },
   { move: 'close', label: 'Chiudi', done: 'chiudi' },
-  { move: 'my', label: 'My', done: 'my' },
 ];
 
 const clock = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' });
