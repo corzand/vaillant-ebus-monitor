@@ -51,7 +51,7 @@ function look() {
 AppService({
   onInit() {
     state.time = new Time()
+    // The first look is at the next minute: it starts while the page is talking to the phone.
     state.time.onPerMinute(look)
-    look()
   },
 })

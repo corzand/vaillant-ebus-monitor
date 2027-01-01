@@ -29,7 +29,7 @@ describe('watch messages without the library', () => {
       return copy;
     };
     assert.notEqual(read(call), null);
-    assert.equal(read(changed(16 + 24, 2)), null, "an answer to the page's request");
+    assert.equal(read(changed(16 + 24, 1)), null, 'a request');
     assert.equal(read(changed(16 + 16, 99)), null, 'one piece of a longer message');
     assert.equal(read(changed(2, 2)), null, 'the phone closing');
     assert.equal(read(changed(16 + 66, 0)), null, 'not JSON');

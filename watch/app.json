@@ -4,7 +4,7 @@
     "appId": 24817,
     "appName": "Casa",
     "appType": "app",
-    "version": { "code": 5, "name": "0.5.0" },
+    "version": { "code": 6, "name": "0.5.1" },
     "icon": "icon.png",
     "vender": "vaillant-ebus-monitor",
     "description": "Pompa di calore, fotovoltaico, acqua calda, bagno, luci e persiane, con pochi comandi"

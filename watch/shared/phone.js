@@ -1,5 +1,5 @@
 import * as ble from '@zos/ble'
-import { callFrame, handshake, read } from './messages'
+import { callFrame, handshake, newId, read } from './messages'
 
 const send = (buffer) => ble.send(buffer, buffer.byteLength)
 
@@ -13,8 +13,8 @@ export function tellPhone(message, onCall) {
     if ('port' in arrived) {
       if (sent) return
       sent = true
-      send(callFrame(arrived.port, Math.floor(Math.random() * 0xffffffff), message))
-    } else if (onCall) onCall(arrived.call)
+      send(callFrame(arrived.port, newId(), message))
+    } else if ('call' in arrived && onCall) onCall(arrived.call)
   })
   send(handshake())
 }

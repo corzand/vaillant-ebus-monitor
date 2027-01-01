@@ -10,6 +10,7 @@ orologio ──Bluetooth──▶ app Zepp sul telefono ──https──▶ Clo
 
 - L'orologio non ha una rete sua: la richiesta la fa la parte dell'app che gira nel telefono (`watch/app-side/`).
 - Righe e pulsanti arrivano già pronti dal Pi ([`src/web/watch.ts`](../src/web/watch.ts)): testi, domanda di conferma e motivo di un rifiuto. Per cambiarli, o per aggiungere un comando, basta un deploy, senza reinstallare l'app.
+- Sull'orologio i messaggi si scrivono a mano ([`watch/shared/messages.js`](../watch/shared/messages.js), [`request.js`](../watch/shared/request.js)), senza la libreria `@zeppos/zml`, che resta solo nella parte sul telefono. La libreria si collega al telefono una volta sola, all'apertura, e su un orologio vero ha smesso di ricevere le risposte da quando l'app ha dei servizi (le notifiche): sente il telefono solo l'ultima parte dell'app che si è collegata. Per questo la pagina si ricollega a ogni richiesta, e di nuovo ogni 5 secondi di silenzio.
 - Indirizzo e token non sono nel codice, perché il pacchetto passa dai server di Zepp quando si installa. Si inseriscono una volta nelle impostazioni dell'app sul telefono.
 
 ## Comandi
@@ -24,7 +25,7 @@ Un pulsante manda `POST /api/watch` con `{"command":"…"}`. I comandi sono solo
 | Ferma | ferma lo «scalda adesso» | no |
 | Usciamo / Siamo tornati | accende e spegne l'interruttore «fuori casa» | no |
 
-Un pulsante che non si può usare resta al suo posto, grigio, con il motivo sotto. Se la risposta non arriva, l'app non ripete il comando: lo dice, e con «Aggiorna» si vede com'è andata. La schermata di conferma ignora i tocchi nei primi 0,7 secondi, perché un doppio tocco non confermi da solo.
+Un pulsante che non si può usare resta al suo posto, grigio, con il motivo sotto. Un comando non si ripete mai da solo. Se la risposta non arriva l'app lo dice, e con «Aggiorna» si vede com'è andata; «Comando non partito» vuol dire che il telefono non l'ha nemmeno ricevuto. La schermata di conferma ignora i tocchi nei primi 0,7 secondi, perché un doppio tocco non confermi da solo.
 
 **Acqua calda** ([`src/control/recirc.ts`](../src/control/recirc.ts)):
 
@@ -94,6 +95,6 @@ Se cambia il codice in `watch/`, ripeti `npm run preview` e la scansione. Se cam
 
 ## Prove
 
-- `npm test` controlla le righe, l'accesso, i limiti dei comandi, il codice di collegamento e l'impaginazione (niente tagliato dal bordo tondo).
+- `npm test` controlla i messaggi con il telefono, le righe, l'accesso, i limiti dei comandi, il codice di collegamento e l'impaginazione (niente tagliato dal bordo tondo).
 - `npm run build`, in `watch/`, compila il pacchetto in `dist/`. **Non basta a dire che `preview` funziona:** `build` riscrive le classi JavaScript, `preview` no.
-- La libreria `@zeppos/zml` è ferma alla 0.0.43. La 0.0.50 ha una classe con un campo chiamato `set`, che il compilatore di Zepp (`qjsc` 1.0.2) rifiuta in `preview` con `SyntaxError: invalid property name at app.js:1`. Prima di aggiornarla, prova `npm run preview`.
+- La libreria `@zeppos/zml` è ferma alla 0.0.43, e serve solo in `watch/app-side/`, che gira nel telefono. Non importarla nelle parti che girano sull'orologio: un test lo controlla. Il compilatore di Zepp per l'orologio (`qjsc` 1.0.2) rifiuta anche, in `preview`, le classi con un campo chiamato `set` o `get`.
