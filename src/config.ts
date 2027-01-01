@@ -78,7 +78,7 @@ export interface Config {
    */
   dhwOutletGuard: boolean;
   /**
-   * PRESENCE_QUESTION=on: an email asks whether anybody is at home when the radiator heats and nobody has
+   * PRESENCE_QUESTION=on: the watch asks whether anybody is at home when the radiator heats and nobody has
    * been in the bathroom for an hour (src/control/presence-question.ts).
    */
   presenceQuestion: boolean;

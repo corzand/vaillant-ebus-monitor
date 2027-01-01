@@ -114,7 +114,7 @@ const radiatorControl =
       })
     : undefined;
 const question =
-  config.presenceQuestion && away && radiatorControl ? new PresenceQuestion({ db, radiator: radiatorControl, away, lastMotion: () => lastMotion(db), notifier, log }) : undefined;
+  config.presenceQuestion && away && radiatorControl ? new PresenceQuestion({ db, radiator: radiatorControl, away, lastMotion: () => lastMotion(db), log }) : undefined;
 // Its motion comes with the recirculation's inputs; without them, the sensor is followed for the radiator alone.
 const radiatorMotion =
   radiatorControl && config.hue && !config.recirc?.hue ? new HueMotion(config.hue, () => storeMotion(db, Math.floor(Date.now() / 1000)), log) : undefined;

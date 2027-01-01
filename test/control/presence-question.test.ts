@@ -25,7 +25,6 @@ describe('PresenceQuestion', () => {
   let db: Db;
   let motion: number | null;
   let heating: 'window' | 'boost' | null;
-  let mails: { subject: string; text: string }[];
   let away: AwaySwitch;
   let q: PresenceQuestion;
 
@@ -35,64 +34,59 @@ describe('PresenceQuestion', () => {
       radiator: { getSettings: () => SETTINGS, status: () => ({ running: heating ? { reason: heating } : null }) as never },
       away,
       lastMotion: () => motion,
-      notifier: { send: async (subject, text) => void mails.push({ subject, text }) },
       log: silentLogger,
     });
   /** The app's clock, once a minute, up to `to`. */
-  const run = async (from: number, to: number) => {
-    for (let t = from; t <= to; t += 60) await q.tick(t);
+  const run = (from: number, to: number) => {
+    for (let t = from; t <= to; t += 60) q.tick(t);
   };
+  const asked = () => listEvents(db, 0, EVENING + 30 * 86_400, ['presence_asked']).map((e) => [e.ts, e.data]);
 
   beforeEach(() => {
     db = openDb(join(mkdtempSync(join(tmpdir(), 'pdc-question-')), 'q.db'));
-    [motion, heating, mails] = [null, 'window', []];
+    [motion, heating] = [null, 'window'];
     let on = false;
     away = new AwaySwitch({ db, strip: { awayOn: () => on, turnOnAway: async () => (on = true), turnOffAway: async () => (on = false) }, lastMotion: () => motion, log: silentLogger });
     q = build();
   });
 
-  it('asks an hour after the last motion, once in the window', async () => {
+  it('asks an hour after the last motion, once in the window', () => {
     motion = EVENING + 600;
-    await run(EVENING, motion + 3599);
-    assert.deepEqual([mails.length, q.pending(motion + 3599)], [0, null]);
-    await run(motion + 3600, EVENING + 3 * 3600);
-    assert.equal(mails.length, 1);
-    assert.equal(mails[0]!.subject, 'siete in casa?');
-    assert.match(mails[0]!.text, /dalle 18:40 non ci entra nessuno/);
-    assert.match(mails[0]!.text, /al più tardi alle 20:40/, 'two hours after the last motion, as the routine does');
+    run(EVENING, motion + 3599);
+    assert.deepEqual([asked(), q.pending(motion + 3599)], [[], null]);
+    run(motion + 3600, EVENING + 3 * 3600);
     assert.deepEqual(q.pending(EVENING + 2 * 3600), { ts: motion + 3600, lastSeen: motion });
     assert.equal(q.pending(EVENING + 3 * 3600), null, 'the window is over');
-    assert.deepEqual(listEvents(db, 0, EVENING + 86_400, ['presence_asked']).map((e) => [e.ts, e.data]), [[motion + 3600, { lastSeen: motion }]]);
+    assert.deepEqual(asked(), [[motion + 3600, { lastSeen: motion }]]);
   });
 
-  it('gives the window an hour: nobody is asked at dawn because they slept', async () => {
+  it('gives the window an hour: nobody is asked at dawn because they slept', () => {
     const dawn = at('2026-12-16T07:00');
     motion = dawn - 4 * 3600;
-    await run(dawn, dawn + 3599);
-    assert.equal(mails.length, 0);
-    await run(dawn + 3600, dawn + 7200);
-    assert.equal(mails.length, 1);
-    assert.match(mails[0]!.text, /al più tardi alle 09:00/, 'the end of the window comes first');
+    run(dawn, dawn + 3599);
+    assert.deepEqual(asked(), []);
+    run(dawn + 3600, dawn + 7200);
+    assert.deepEqual(asked(), [[dawn + 3600, { lastSeen: motion }]]);
   });
 
   it('does not ask when the answer changes nothing', async () => {
     motion = EVENING - 600;
     heating = null;
-    await run(EVENING, EVENING + 7200);
+    run(EVENING, EVENING + 7200);
     heating = 'boost';
-    await run(EVENING, EVENING + 7200);
+    run(EVENING, EVENING + 7200);
     heating = 'window';
     await away.set(true, EVENING);
-    await run(EVENING, EVENING + 7200);
-    await run(at('2026-12-16T12:00'), at('2026-12-16T14:00'));
-    assert.deepEqual(mails, []);
+    run(EVENING, EVENING + 7200);
+    run(at('2026-12-16T12:00'), at('2026-12-16T14:00'));
+    assert.deepEqual(asked(), []);
   });
 
   it('is answered by "at home", by "out", and by who walks into the bathroom', async () => {
     const ask = async (day: number) => {
       const start = EVENING + day * 86_400;
       motion = start;
-      await run(start, start + 3600);
+      run(start, start + 3600);
       assert.notEqual(q.pending(start + 3660), null, `day ${day}`);
       return start + 3700;
     };
@@ -100,8 +94,8 @@ describe('PresenceQuestion', () => {
     await away.set(false, t);
     assert.equal(q.pending(t), null);
     assert.equal(away.backTs(), t, 'as if seen: the routine goes on for two hours more');
-    await run(t, EVENING + 3 * 3600 - 60);
-    assert.equal(mails.length, 1, 'not asked again in the same window');
+    run(t, EVENING + 3 * 3600 - 60);
+    assert.equal(asked().length, 1, 'not asked again in the same window');
 
     t = await ask(1);
     await away.set(true, t);
@@ -112,21 +106,20 @@ describe('PresenceQuestion', () => {
     t = await ask(2);
     motion = t;
     assert.equal(q.pending(t), null);
-    assert.equal(mails.length, 3);
+    assert.equal(asked().length, 3);
   });
 
-  it('survives a new start of the app without asking twice', async () => {
+  it('survives a new start of the app without asking twice', () => {
     motion = EVENING;
-    await run(EVENING, EVENING + 3600);
+    run(EVENING, EVENING + 3600);
     q = build();
     assert.notEqual(q.pending(EVENING + 3700), null);
-    await run(EVENING + 3700, EVENING + 7200);
-    assert.equal(mails.length, 1);
+    run(EVENING + 3700, EVENING + 7200);
+    assert.equal(asked().length, 1);
   });
 
-  it('asks also when nobody has ever been seen', async () => {
-    await run(EVENING, EVENING + 3600);
-    assert.match(mails[0]!.text, /non ci è ancora entrato nessuno/);
+  it('asks also when nobody has ever been seen', () => {
+    run(EVENING, EVENING + 3600);
     assert.deepEqual(q.pending(EVENING + 3600), { ts: EVENING + 3600, lastSeen: null });
   });
 });
