@@ -9,6 +9,7 @@ describe('dashboard: sections and their addresses', () => {
     assert.equal(routeOf('#/riscaldamento/').id, 'heating');
     assert.equal(routeOf('#/acqua-calda').id, 'dhw');
     assert.equal(routeOf('#/eventi?x=1').id, 'events');
+    assert.equal(routeOf('#/casa').id, 'home');
   });
 
   it('falls back to the overview', () => {
@@ -17,14 +18,14 @@ describe('dashboard: sections and their addresses', () => {
     assert.equal(routeOf('#/sconosciuta').id, 'overview');
   });
 
-  it('gives every section but the overview the period bar', () => {
-    assert.deepEqual(ROUTES.filter((r) => !r.period).map((r) => r.id), ['overview']);
+  it('gives every section but the overview and the home the period bar', () => {
+    assert.deepEqual(ROUTES.filter((r) => !r.period).map((r) => r.id), ['overview', 'home']);
     assert.equal(new Set(ROUTES.map((r) => r.hash)).size, ROUTES.length);
   });
 
   it('moves to the next section with a swipe to the left, to the previous one to the right', () => {
-    assert.equal(swipeTarget('overview', -120, 10, 250)?.id, 'energy');
-    assert.equal(swipeTarget('energy', 120, -10, 250)?.id, 'overview');
+    assert.equal(swipeTarget('overview', -120, 10, 250)?.id, 'home');
+    assert.equal(swipeTarget('energy', 120, -10, 250)?.id, 'home');
     assert.equal(swipeTarget('heating', -90, 30, 600)?.id, 'dhw');
     assert.equal(swipeTarget('overview', 120, 0, 250), null, 'nothing before the first');
     assert.equal(swipeTarget('events', -120, 0, 250), null, 'nothing after the last');

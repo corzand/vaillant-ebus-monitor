@@ -3,7 +3,7 @@
  * Pure: the tests import this file directly.
  */
 
-export type Route = 'overview' | 'energy' | 'heating' | 'dhw' | 'events';
+export type Route = 'overview' | 'home' | 'energy' | 'heating' | 'dhw' | 'events';
 
 export interface RouteInfo {
   id: Route;
@@ -11,15 +11,16 @@ export interface RouteInfo {
   /** Name in the tabs; `short` on the phone's bottom bar. */
   label: string;
   short: string;
-  /** The section has the period bar (the overview is always "now and today"). */
+  /** The section has the period bar (the overview is always "now and today", the home's lights just now). */
   period: boolean;
 }
 
 export const ROUTES: readonly RouteInfo[] = [
   { id: 'overview', hash: '#/', label: 'Panoramica', short: 'Panoramica', period: false },
+  { id: 'home', hash: '#/casa', label: 'Casa', short: 'Casa', period: false },
   { id: 'energy', hash: '#/energia', label: 'Energia e spesa', short: 'Energia', period: true },
   { id: 'heating', hash: '#/riscaldamento', label: 'Riscaldamento', short: 'Riscaldamento', period: true },
-  { id: 'dhw', hash: '#/acqua-calda', label: 'Acqua calda', short: 'Acqua calda', period: true },
+  { id: 'dhw', hash: '#/acqua-calda', label: 'Acqua calda', short: 'Acqua', period: true },
   { id: 'events', hash: '#/eventi', label: 'Eventi', short: 'Eventi', period: true },
 ];
 

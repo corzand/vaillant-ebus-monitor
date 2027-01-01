@@ -6,6 +6,7 @@
   /** Line icons (Feather, MIT), drawn with the text colour. */
   const ICONS: Record<Route, string> = {
     overview: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10',
+    home: 'M9 18h6M10 22h4M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14',
     energy: 'M13 2L3 14h9l-1 8 10-12h-9l1-8z',
     heating: 'M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z',
     dhw: 'M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z',
@@ -77,7 +78,7 @@
       margin: 0;
       padding: 0;
       display: grid;
-      grid-template-columns: repeat(5, 1fr);
+      grid-template-columns: repeat(6, 1fr);
       gap: 0;
       background: var(--surface);
       border-top: 1px solid var(--border);
