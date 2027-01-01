@@ -6,8 +6,11 @@ import { tahomaCall, type TahomaConfig } from './client.ts';
  * who is not there, nor the devices that do report their position.
  */
 
-/** What a shutter may be told, and nothing else: the box also offers commands that change its settings. */
-export const MOVES = ['open', 'stop', 'close', 'my'] as const;
+/**
+ * What a shutter may be told, and nothing else: the box also offers commands that change its settings, and
+ * "my", which to a moving shutter is a second "stop".
+ */
+export const MOVES = ['open', 'stop', 'close'] as const;
 export type Move = (typeof MOVES)[number];
 
 export interface Shutter {

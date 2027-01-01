@@ -32,9 +32,9 @@ describe('shutter commands', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('are four, and nothing else the box could do', () => {
+  it('are three, and nothing else the box could do', () => {
     for (const move of MOVES) assert.deepEqual(parseShutterCommand({ shutter: '101', move }), { shutter: '101', move });
-    for (const move of ['openConfiguration', 'test', 'identify', 'rest', 'up', 'down', '', null, 1]) assert.equal(parseShutterCommand({ shutter: '101', move }), null, String(move));
+    for (const move of ['my', 'openConfiguration', 'test', 'identify', 'rest', 'up', 'down', '', null, 1]) assert.equal(parseShutterCommand({ shutter: '101', move }), null, String(move));
     for (const body of [null, 'x', {}, { move: 'open' }, { shutter: 101, move: 'open' }, { shutter: '101' }]) assert.equal(parseShutterCommand(body), null);
   });
 

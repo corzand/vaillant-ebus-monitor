@@ -12,6 +12,6 @@ describe('dashboard: shutters', () => {
     const at = (day: number, hour: number, minute: number) => new Date(2027, 0, day, hour, minute).getTime() / 1000;
     assert.equal(describeLast(null, at(2, 9, 0)), 'Nessun comando finora');
     assert.equal(describeLast({ move: 'close', ts: at(2, 7, 5) }, at(2, 9, 0)), 'Ultimo comando: chiudi, alle 07:05');
-    assert.equal(describeLast({ move: 'my', ts: at(1, 23, 50) }, at(2, 0, 10)), 'Ultimo comando: my, 1 gennaio alle 23:50');
+    assert.equal(describeLast({ move: 'stop', ts: at(1, 23, 50) }, at(2, 0, 10)), 'Ultimo comando: ferma, 1 gennaio alle 23:50');
   });
 });
