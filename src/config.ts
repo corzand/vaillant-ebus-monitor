@@ -13,6 +13,7 @@ import type { StripConfig } from './tuya/strip.ts';
 import type { ShellyConfig } from './shelly/meter.ts';
 import type { HueConfig } from './hue/bridge.ts';
 import type { RecircInputsConfig } from './recirc/inputs.ts';
+import type { PyronixConfig } from './pyronix/protocol.ts';
 import type { TahomaConfig } from './tahoma/client.ts';
 import { DEFAULT_LOCATION, type Location } from './weather/open-meteo.ts';
 
@@ -119,6 +120,11 @@ export interface Config {
    */
   shuttersControl: boolean;
   /**
+   * A Pyronix Enforcer or Euro alarm through PyronixCloud (PYRONIX_*), read in the dashboard: only with the
+   * login of Cloudflare Access, never from the home network without it.
+   */
+  pyronix: PyronixConfig | undefined;
+  /**
    * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
    * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
    * Unset = not recognised.
@@ -195,6 +201,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     lightsControl: lightsControl(env),
     tahoma: tahomaConfig(env),
     shuttersControl: shuttersControl(env),
+    pyronix: pyronixConfig(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
     resident: residentConfig(env),
@@ -440,6 +447,30 @@ function shuttersControl(env: NodeJS.ProcessEnv): boolean {
   if (!env['TAHOMA_HOST']) throw new Error('TAHOMA_SHUTTERS_CONTROL=on needs TAHOMA_HOST and TAHOMA_TOKEN');
   return true;
 }
+
+const PYRONIX_CLOUD = 'wss://app.pyronixcloud.com';
+
+/** The errors name the variable and never its value: they end up in the log. */
+function pyronixConfig(env: NodeJS.ProcessEnv): PyronixConfig | undefined {
+  const names = ['PYRONIX_SYSTEM_ID', 'PYRONIX_APP_PASSWORD', 'PYRONIX_USER_CODE'] as const;
+  const [id, appPassword, userCode] = names.map((n) => env[n] ?? '') as [string, string, string];
+  if (!id && !appPassword && !userCode) return undefined;
+  if (!id || !appPassword || !userCode) throw new Error(`${names.join(', ')} go together`);
+  const systemId = id.toUpperCase();
+  const deviceName = env['PYRONIX_DEVICE_NAME'] || 'Casa';
+  const url = env['PYRONIX_URL'] || PYRONIX_CLOUD;
+  if (!/^[A-Z0-9]{8}$/.test(systemId)) throw new Error('PYRONIX_SYSTEM_ID: expected 8 letters and digits (the 32 of an EnforcerX are not supported)');
+  if (appPassword.length > 31) throw new Error('PYRONIX_APP_PASSWORD: more than 31 characters are not supported');
+  if (!/^\d{4,8}$/.test(userCode)) throw new Error('PYRONIX_USER_CODE: expected 4 to 8 digits');
+  // The protocol has no way to write these.
+  if (/[<>&]/.test(appPassword + deviceName)) throw new Error('PYRONIX_APP_PASSWORD and PYRONIX_DEVICE_NAME cannot hold <, > or &');
+  // The credentials go to PyronixCloud only; ws:// on this computer is the fake one of the tests and `npm run dev`.
+  if (url !== PYRONIX_CLOUD && !isFakePyronix(url)) throw new Error('PYRONIX_URL: only for a fake cloud, ws://127.0.0.1:<port>');
+  if (url === PYRONIX_CLOUD && !(env['ACCESS_TEAM_DOMAIN'] && env['ACCESS_AUD'])) throw new Error('PYRONIX_SYSTEM_ID needs ACCESS_TEAM_DOMAIN and ACCESS_AUD: the alarm is shown only with a login');
+  return { systemId, appPassword, userCode, deviceName, url };
+}
+
+export const isFakePyronix = (url: string): boolean => /^ws:\/\/127\.0\.0\.1:\d+$/.test(url);
 
 function recircConfig(env: NodeJS.ProcessEnv): RecircInputsConfig | undefined {
   const probeTopic = env['RECIRC_PROBE_TOPIC'];

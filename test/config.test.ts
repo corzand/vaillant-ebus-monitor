@@ -188,6 +188,24 @@ describe('electric radiator settings', () => {
   });
 });
 
+describe('pyronix', () => {
+  const env = { PYRONIX_SYSTEM_ID: 'abcd2345', PYRONIX_APP_PASSWORD: 'installer-pw', PYRONIX_USER_CODE: '4826', ACCESS_TEAM_DOMAIN: 'example.cloudflareaccess.com', ACCESS_AUD: 'dashboard' };
+
+  it('reads the alarm only with all of its credentials and with a login', () => {
+    assert.equal(loadConfig({}).pyronix, undefined);
+    assert.deepEqual(loadConfig(env).pyronix, { systemId: 'ABCD2345', appPassword: 'installer-pw', userCode: '4826', deviceName: 'Casa', url: 'wss://app.pyronixcloud.com' });
+    assert.throws(() => loadConfig({ ...env, PYRONIX_USER_CODE: '' }), /go together/);
+    assert.throws(() => loadConfig({ ...env, ACCESS_AUD: '' }), /only with a login/);
+  });
+
+  it('sends the credentials to PyronixCloud only, and never writes them in an error', () => {
+    assert.equal(loadConfig({ ...env, ACCESS_AUD: '', PYRONIX_URL: 'ws://127.0.0.1:8093' }).pyronix!.url, 'ws://127.0.0.1:8093');
+    assert.throws(() => loadConfig({ ...env, PYRONIX_URL: 'ws://127.0.0.1:8093.example.org' }), /only for a fake cloud/);
+    const wrong = { PYRONIX_SYSTEM_ID: 'ABCD2345'.repeat(4), PYRONIX_APP_PASSWORD: 'installer<pw', PYRONIX_USER_CODE: '48-26' };
+    for (const [name, value] of Object.entries(wrong)) assert.throws(() => loadConfig({ ...env, [name]: value }), (err: Error) => err.message.includes(name) && !err.message.includes(value));
+  });
+});
+
 describe('watch access', () => {
   it('is off without its tag, and never the dashboard\'s', () => {
     const env = { ACCESS_TEAM_DOMAIN: 'example.cloudflareaccess.com', ACCESS_AUD: 'dashboard' };
