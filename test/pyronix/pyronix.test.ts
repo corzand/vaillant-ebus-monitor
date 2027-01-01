@@ -96,7 +96,8 @@ describe('pyronix: the alarm', () => {
     assert.equal(panel!.firmware, '10.25');
     assert.deepEqual(panel!.areas.map((x) => [x.name, x.state, x.canSet, x.canUnset]), [['Casa', 'unset', true, true], ['Garage', 'set', true, false]]);
     assert.deepEqual(panel!.inputs.map((i) => i.name), ['Porta ingresso', 'Finestra, Studio', 'Basculante']);
-    assert.deepEqual(panel!.outputs, [{ id: 1, name: 'Cancello', on: false, pulse: true }]);
+    assert.deepEqual(panel!.outputs, [{ id: 0, name: 'Cancello', pulseSec: 3 }]);
+    assert.deepEqual(panel!.inputs.map((i) => i.omitted), [false, false, true]);
     assert.deepEqual(panel!.faults, ['Mains fail']);
   });
 

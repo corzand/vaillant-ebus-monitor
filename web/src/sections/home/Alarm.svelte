@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, nowSec } from '../../lib/dom';
-  import { describeArea, describeFailure, describeInputs, describeReading, type AlarmAnswer } from '../../alarm-view';
+  import { describeArea, describeFailure, describeInputs, describeReading, leftOut, type AlarmAnswer } from '../../alarm-view';
 
   /**
    * The home's alarm, read only. The panel takes one session at a time and the phone's app needs it too: the page
@@ -60,6 +60,7 @@
       {/if}
       {#if panel}
         {@const inputs = describeInputs(panel.inputs)}
+        {@const omitted = leftOut(panel.inputs)}
         <ul class:old={open.connection !== 'live'}>
           {#each panel.areas as area (area.id)}
             <li>
@@ -80,6 +81,14 @@
               {/if}
             </div>
           </li>
+          {#if omitted.length > 0}
+            <li>
+              <div>
+                <div class="omitted">{omitted.length === 1 ? "Un sensore escluso: non fa scattare l'allarme" : `${omitted.length} sensori esclusi: non fanno scattare l'allarme`}</div>
+                <div class="sub">{omitted.join(' · ')}</div>
+              </div>
+            </li>
+          {/if}
           {#each panel.faults as fault, i (i)}
             <li><div>Guasto della centrale: {fault}</div></li>
           {/each}
@@ -89,7 +98,6 @@
                 <div>{output.name}</div>
                 <div class="sub">Uscita della centrale</div>
               </div>
-              <span>{output.on ? 'Attiva' : 'A riposo'}</span>
             </li>
           {/each}
         </ul>
@@ -140,6 +148,7 @@
   }
 
   .alarm,
+  .omitted,
   .warn {
     color: var(--warn);
   }

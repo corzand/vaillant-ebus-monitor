@@ -45,9 +45,9 @@ export class FakePyronix {
   readonly inputs: FakeInput[] = [
     { R: 0, N: 'Porta ingresso', L: ' ', V: 0, areas: [0] },
     { R: 1, N: 'Finestra', L: 'Studio', V: 0, areas: [0] },
-    { R: 2, N: 'Basculante', V: 0, areas: [1] },
+    { R: 2, N: 'Ingr. 03', L: 'Basculante', V: 0, B: 1, areas: [1] },
   ];
-  readonly outputs = [{ R: 1, N: 'Cancello', T: 'User Output', P: 1, S: 'Off', E: 0 }];
+  readonly outputs = [{ R: 0, N: 'Cancello', T: 'Impulsiva', V: '1', P: 3, S: '0', E: 1 }];
   readonly faults: string[] = [];
   /** What each session sent to the panel, decrypted: the login, heartbeats, and anything else. */
   readonly sent: Buffer[] = [];

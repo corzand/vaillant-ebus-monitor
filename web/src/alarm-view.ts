@@ -17,7 +17,6 @@ export interface AlarmInput {
 export interface AlarmOutput {
   id: number;
   name: string;
-  on: boolean;
 }
 
 export interface Panel {
@@ -64,6 +63,9 @@ export function describeInputs(inputs: readonly AlarmInput[]): { text: string; n
   if (open.length === 0) return { text: inputs.length > 0 ? 'Tutti i sensori a riposo' : 'Nessun sensore', names: [] };
   return { text: open.length === 1 ? 'Un sensore aperto o attivo' : `${open.length} sensori aperti o attivi`, names: open.map((i) => (i.state === 'open' ? i.name : `${i.name} (${i.state === 'problem' ? 'guasto' : 'stato sconosciuto'})`)) };
 }
+
+/** The inputs that do not guard now: left out when an area was set, as the phone's app does with what is open. */
+export const leftOut = (inputs: readonly AlarmInput[]): string[] => inputs.filter((i) => i.omitted).map((i) => i.name);
 
 const clock = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long' });

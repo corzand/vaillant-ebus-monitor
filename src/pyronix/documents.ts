@@ -33,9 +33,11 @@ export interface AlarmInput {
 export interface AlarmOutput {
   id: number;
   name: string;
-  on: boolean;
-  /** It goes back by itself, like a gate's button. Inferred from the app, not seen on a panel yet. */
-  pulse: boolean;
+  /**
+   * For how many seconds (inferred) it stays on, like a gate's button; null = it stays as it is put. Seen on a PCX 46 V10.00,
+   * at rest: `{"T":"Impulsiva","P":3,"S":"0","E":1,"V":"1"}`. So `E` is not "on", as the phone app's code suggests.
+   */
+  pulseSec: number | null;
 }
 
 export interface PanelView {
@@ -60,6 +62,9 @@ const ids = (v: unknown): number[] => (isRow(v) && Array.isArray(v['R']) ? v['R'
 /** A list of `{ "I": "text" }`, as areas and the whole panel give their faults. */
 const reasons = (v: unknown): string[] => rows(v).map((r) => text(r['I'])).filter((t) => t !== '');
 const yes = (v: unknown): boolean => v === 1 || v === true;
+
+/** An input has a name and a place. A name never changed from the factory's ("Ingr. 02") says nothing next to a place. */
+const inputName = (name: string, place: string): string => (place !== '' && /^\p{L}+\.? ?\d+$/u.test(name) ? place : [name, place].filter((t) => t !== '').join(', '));
 
 /** Keeps the last of each thing the panel says. */
 export class PanelRecords {
@@ -95,14 +100,13 @@ export class PanelRecords {
       case 'input':
         for (const r of detail) {
           const id = r['R'] as number;
-          const name = [text(r['N']), text(r['L'])].filter((t) => t !== '').join(', ');
-          this.inputs.set(id, { id, name: name || `Ingresso ${id + 1}`, state: INPUT_STATES[r['V'] as number] ?? null, omitted: yes(r['B']), areas: ids(r['A']) });
+          this.inputs.set(id, { id, name: inputName(text(r['N']), text(r['L'])) || `Ingresso ${id + 1}`, state: INPUT_STATES[r['V'] as number] ?? null, omitted: yes(r['B']), areas: ids(r['A']) });
         }
         return;
       case 'output':
         for (const r of detail) {
           const id = r['R'] as number;
-          this.outputs.set(id, { id, name: text(r['N']) || `Uscita ${id}`, on: yes(r['E']), pulse: yes(r['P']) });
+          this.outputs.set(id, { id, name: text(r['N']) || `Uscita ${id + 1}`, pulseSec: typeof r['P'] === 'number' && r['P'] > 0 ? r['P'] : null });
         }
         return;
       case 'fault':

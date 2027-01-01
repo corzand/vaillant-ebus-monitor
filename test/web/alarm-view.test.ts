@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { AREA_STATES } from '../../src/pyronix/documents.ts';
-import { describeArea, describeInputs, describeReading, type AlarmInput } from '../../web/src/alarm-view.ts';
+import { describeArea, describeInputs, describeReading, leftOut, type AlarmInput } from '../../web/src/alarm-view.ts';
 
 const input = (name: string, state: AlarmInput['state']): AlarmInput => ({ id: 1, name, state, omitted: false });
 const at = (day: number, hour: number, minute: number) => new Date(2027, 0, day, hour, minute).getTime() / 1000;
@@ -18,6 +18,10 @@ describe('dashboard: alarm', () => {
       text: '3 sensori aperti o attivi',
       names: ['Porta', 'Garage (guasto)', 'Studio (stato sconosciuto)'],
     });
+  });
+
+  it('names what was left out, which does not guard', () => {
+    assert.deepEqual(leftOut([input('Porta', 'closed'), { ...input('Studio', 'closed'), omitted: true }]), ['Studio']);
   });
 
   it('never passes an old reading for the present', () => {
