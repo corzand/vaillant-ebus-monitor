@@ -125,6 +125,13 @@ describe('power strip settings', () => {
     assert.throws(() => loadConfig({ ...strip, TUYA_STRIP_AWAY_OUTLET: '3' }), /needs RADIATOR_CONTROL=on/);
   });
 
+  it('asks who is at home only with PRESENCE_QUESTION=on, and only with the "away" outlet', () => {
+    const away = { ...strip, RADIATOR_CONTROL: 'on', SHELLY_RADIATOR_HOST: '10.0.0.6', HUE_BRIDGE: '10.0.0.7', HUE_KEY: 'key', TUYA_STRIP_AWAY_OUTLET: '3' };
+    assert.equal(loadConfig(away).presenceQuestion, false);
+    assert.equal(loadConfig({ ...away, PRESENCE_QUESTION: 'on' }).presenceQuestion, true);
+    for (const without of [{}, strip]) assert.throws(() => loadConfig({ ...without, PRESENCE_QUESTION: 'on' }), /PRESENCE_QUESTION/);
+  });
+
   it('guards the water heater\'s outlet only with DHW_OUTLET_GUARD=on, and only on the strip', () => {
     assert.equal(loadConfig(strip).dhwOutletGuard, false);
     assert.equal(loadConfig({ ...strip, DHW_OUTLET_GUARD: 'yes' }).dhwOutletGuard, false);

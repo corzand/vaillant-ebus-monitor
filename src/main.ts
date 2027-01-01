@@ -27,6 +27,7 @@ import { HueMotion } from './hue/motion.ts';
 import { HueTemperature } from './hue/temperature.ts';
 import { RecircInputs } from './recirc/inputs.ts';
 import { AwaySwitch } from './control/away.ts';
+import { PresenceQuestion } from './control/presence-question.ts';
 import { OutletGuard } from './control/outlet-guard.ts';
 import { RadiatorController } from './control/radiator.ts';
 import { RecircController } from './control/recirc.ts';
@@ -112,6 +113,8 @@ const radiatorControl =
         log,
       })
     : undefined;
+const question =
+  config.presenceQuestion && away && radiatorControl ? new PresenceQuestion({ db, radiator: radiatorControl, away, lastMotion: () => lastMotion(db), notifier, log }) : undefined;
 // Its motion comes with the recirculation's inputs; without them, the sensor is followed for the radiator alone.
 const radiatorMotion =
   radiatorControl && config.hue && !config.recirc?.hue ? new HueMotion(config.hue, () => storeMotion(db, Math.floor(Date.now() / 1000)), log) : undefined;
@@ -189,6 +192,7 @@ const server = createWebServer({
   ...(recircControl ? { recircControl } : {}),
   ...(radiatorControl ? { radiatorControl } : {}),
   ...(away ? { away } : {}),
+  ...(question ? { question } : {}),
 });
 
 acquisition.start();
@@ -199,7 +203,10 @@ const radiatorTimer = radiatorControl
   ? setInterval(() => {
       const now = Math.floor(Date.now() / 1000);
       away?.check(now).catch((err: Error) => log('error', 'away switch check failed', { error: err.message }));
-      void radiatorControl.tick(now);
+      void radiatorControl
+        .tick(now)
+        .then(() => question?.tick(now))
+        .catch((err: Error) => log('error', 'radiator check failed', { error: err.message }));
     }, 10_000)
   : undefined;
 jobs.start();
@@ -223,6 +230,7 @@ server.listen(config.httpPort, () =>
     bathTemp: config.hue ? 'hue' : 'off',
     radiatorControl: radiatorControl ? (radiatorControl.getSettings().enabled ? 'on' : 'off in the dashboard') : 'off',
     awaySwitch: away ? `outlet ${config.strip!.awayOutlet}` : 'none',
+    presenceQuestion: Boolean(question),
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',
     watch: Boolean(config.watchAccess),
     remoteAccess: [config.access ? 'cloudflare-access' : '', config.remoteAuth ? 'password' : ''].filter(Boolean).join('+') || 'refused',

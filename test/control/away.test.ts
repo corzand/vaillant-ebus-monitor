@@ -135,6 +135,16 @@ describe('AwaySwitch', () => {
     assert.deepEqual([on, away.outSince()], [false, null], 'forgotten, motion ends it as ever');
   });
 
+  it('takes "we are at home" from who never left, without a command to the strip', async () => {
+    await away.set(false, T0);
+    assert.deepEqual([away.outSince(), away.backTs(), offs], [null, T0, []]);
+    assert.deepEqual(events(), [], 'no absence has ended');
+    // The switch not read yet, or on and not seen yet: made sure of.
+    on = null;
+    await away.set(false, T0 + 60);
+    assert.deepEqual([away.backTs(), offs], [T0 + 60, [T0 + 60]]);
+  });
+
   it('set from the watch: changes nothing when the strip does not answer', async () => {
     failing = true;
     await assert.rejects(away.set(true, T0));

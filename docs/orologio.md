@@ -43,6 +43,13 @@ Un pulsante che non si può usare resta al suo posto, grigio, con il motivo sott
 
 **Usciamo / Siamo tornati** ([`src/control/away.ts`](../src/control/away.ts)) usa la stessa presa vuota dell'assistente vocale (`TUYA_STRIP_AWAY_OUTLET`), quindi i due non si contraddicono. «Usciamo» spegne il termosifone; «Siamo tornati» vale come presenza, e di sera lo fa partire prima che qualcuno entri in bagno.
 
+**Siete in casa?** ([`src/control/presence-question.ts`](../src/control/presence-question.ts)): con `PRESENCE_QUESTION=on`, se il termosifone sta scaldando e nessuno entra in bagno da un'ora, il Pi manda un'email. Il telefono la mostra anche sull'orologio, se in Zepp le notifiche dell'app di posta sono attive. Aprendo «Casa» la domanda è in cima, con due risposte:
+
+- «Siamo in casa» vale come presenza: il bagno resta caldo anche se nessuno ci entra;
+- «Siamo fuori» è come «Usciamo».
+
+La domanda arriva al più una volta per fascia, sparisce se qualcuno entra in bagno, e senza risposta non cambia niente.
+
 ## Accesso
 
 L'orologio ha un'applicazione Cloudflare Access tutta sua, sul percorso `/api/watch` della dashboard, e un token di servizio che vale solo lì. Il limite c'è due volte: in Cloudflare, per il percorso, e nell'app sul Pi, che con quel token risponde solo a `GET` e `POST /api/watch`. Chi avesse il token potrebbe quindi leggere quelle righe, compreso se siete fuori casa, e dare i comandi qui sopra, nient'altro.

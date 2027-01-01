@@ -31,6 +31,7 @@ import type { RecircInputs } from '../recirc/inputs.ts';
 import type { RadiatorController } from '../control/radiator.ts';
 import type { RecircController } from '../control/recirc.ts';
 import type { AwaySwitch } from '../control/away.ts';
+import type { PresenceQuestion } from '../control/presence-question.ts';
 import * as radiatorSettings from '../radiator/settings.ts';
 import { DEFAULT_SETTINGS, LIMITS, rulesOf, validateSettings } from '../recirc/settings.ts';
 import { simulate } from '../recirc/simulate.ts';
@@ -76,6 +77,8 @@ export interface WebDeps {
   recircControl?: RecircController;
   /** The "away" switch (TUYA_STRIP_AWAY_OUTLET), set from the watch; unset = there is none. */
   away?: AwaySwitch;
+  /** "Are you at home?" (PRESENCE_QUESTION=on), shown on the watch; unset = never asked. */
+  question?: Pick<PresenceQuestion, 'pending'>;
   /** The electric radiator's routine (RADIATOR_CONTROL=on); unset = not available. */
   radiatorControl?: RadiatorController;
 }
@@ -401,7 +404,7 @@ function watch(deps: WebDeps, outcome?: CommandOutcome): WatchAnswer {
         radiatorControl && radiator
           ? { running: radiator.running !== null, boostUntil: radiator.boostUntil, target: radiatorControl.getSettings().target, ...radiatorControl.requestState(t) }
           : null,
-      away: away ? { outSince: away.outSince() } : null,
+      away: away ? { outSince: away.outSince(), asked: deps.question?.pending(t) ?? null } : null,
       bathTemp: bath && bath.lastTs !== null && t - bath.lastTs <= BATH_OLD_SEC ? bath.lastTemp : null,
     },
     outcome,

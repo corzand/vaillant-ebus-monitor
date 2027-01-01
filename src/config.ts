@@ -78,6 +78,11 @@ export interface Config {
    */
   dhwOutletGuard: boolean;
   /**
+   * PRESENCE_QUESTION=on: an email asks whether anybody is at home when the radiator heats and nobody has
+   * been in the bathroom for an hour (src/control/presence-question.ts).
+   */
+  presenceQuestion: boolean;
+  /**
    * Hot-water recirculation (src/recirc/), read only: the probe on the hot pipe through Zigbee2MQTT
    * (RECIRC_PROBE_TOPIC on MQTT_URL) and motion in the bathroom from a Hue bridge (HUE_BRIDGE, HUE_KEY,
    * HUE_MOTION_SENSOR). Unset without RECIRC_PROBE_TOPIC.
@@ -168,6 +173,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     strip: stripConfig(env),
     dhwOutletGuard: dhwOutletGuard(env),
+    presenceQuestion: presenceQuestion(env),
     recirc: recircConfig(env),
     hue: hueConfig(env),
     recircControl: recircControl(env),
@@ -352,6 +358,12 @@ function stripConfig(env: NodeJS.ProcessEnv): StripConfig | undefined {
 function dhwOutletGuard(env: NodeJS.ProcessEnv): boolean {
   if (env['DHW_OUTLET_GUARD'] !== 'on') return false;
   if (!env['TUYA_STRIP_HOST'] || !env['TUYA_STRIP_DHW_OUTLET']) throw new Error('DHW_OUTLET_GUARD=on needs TUYA_STRIP_HOST and TUYA_STRIP_DHW_OUTLET');
+  return true;
+}
+
+function presenceQuestion(env: NodeJS.ProcessEnv): boolean {
+  if (env['PRESENCE_QUESTION'] !== 'on') return false;
+  if (!env['TUYA_STRIP_HOST'] || !env['TUYA_STRIP_AWAY_OUTLET']) throw new Error('PRESENCE_QUESTION=on needs TUYA_STRIP_HOST and TUYA_STRIP_AWAY_OUTLET');
   return true;
 }
 

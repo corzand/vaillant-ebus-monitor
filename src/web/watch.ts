@@ -63,8 +63,8 @@ export interface WatchExtras {
   recirc: { enabled: boolean; running: boolean; byWatch: boolean; pipeTemp: number | null; stuck: boolean; request: { block: RequestBlock | null; waitSec: number } } | null;
   /** The electric radiator's routine, `offTs` its last "off"; null = not available. */
   radiator: { running: boolean; boostUntil: UnixSeconds | null; target: number; block: RadiatorBlock | null; offTs: UnixSeconds | null } | null;
-  /** The "away" switch; null = there is none. */
-  away: { outSince: UnixSeconds | null } | null;
+  /** The "away" switch, and whether the household was asked if it is at home; null = there is none. */
+  away: { outSince: UnixSeconds | null; asked: { lastSeen: UnixSeconds | null } | null } | null;
   /** The bathroom's temperature, null when old or not read. */
   bathTemp: number | null;
 }
@@ -204,6 +204,11 @@ function outcomeOf({ command, result }: CommandOutcome, { recirc, radiator }: Wa
 /** Since when, short: the time today, the day too before. */
 const sinceText = (ts: UnixSeconds, now: UnixSeconds) => (day.format(ts * 1000) === day.format(now * 1000) ? `dalle ${timeOf(ts)}` : `dal ${day.format(ts * 1000)}, ${timeOf(ts)}`);
 
+function presenceRow(outSince: UnixSeconds | null, now: UnixSeconds, leave = 'Usciamo'): WatchRow {
+  if (outSince === null) return { label: 'Presenza', value: 'In casa', tone: 'off', button: { command: 'going_out', label: leave, tone: 'plain', busy: 'Segno che siete fuori…' } };
+  return { label: 'Presenza', value: 'Fuori casa', detail: sinceText(outSince, now), tone: 'off', button: { command: 'back_home', label: 'Siamo tornati', tone: 'plain', busy: 'Segno che siete in casa…' } };
+}
+
 /** `outcome`: of the command just given, if there was one. */
 export function watchAnswer(o: OverviewAnswer, extras: WatchExtras, outcome?: CommandOutcome): WatchAnswer {
   const { recirc, radiator, away } = extras;
@@ -218,6 +223,21 @@ export function watchAnswer(o: OverviewAnswer, extras: WatchExtras, outcome?: Co
       detail: views.slice(0, 2).map((p) => p.text).join(' · ') + (views.length > 2 ? '…' : ''),
       tone: views.some((p) => p.tone === 'bad') ? 'bad' : 'warn',
     });
+  }
+
+  // A question waits for its answer, one of two buttons in two cards.
+  if (away?.asked) {
+    const { lastSeen } = away.asked;
+    rows.push(
+      {
+        label: 'Domanda',
+        value: 'Siete in casa?',
+        detail: lastSeen === null ? 'nessun movimento in bagno' : `nessun movimento ${sinceText(lastSeen, o.now)}`,
+        tone: 'warn',
+        button: { command: 'back_home', label: 'Siamo in casa', tone: 'go', busy: 'Segno che siete in casa…' },
+      },
+      presenceRow(away.outSince, o.now, 'Siamo fuori'),
+    );
   }
 
   // Then what can be commanded, close at hand.
@@ -249,19 +269,7 @@ export function watchAnswer(o: OverviewAnswer, extras: WatchExtras, outcome?: Co
     });
   }
 
-  if (away) {
-    const { outSince } = away;
-    rows.push({
-      label: 'Presenza',
-      value: outSince === null ? 'In casa' : 'Fuori casa',
-      ...(outSince === null ? {} : { detail: sinceText(outSince, o.now) }),
-      tone: 'off',
-      button:
-        outSince === null
-          ? { command: 'going_out', label: 'Usciamo', tone: 'plain', busy: 'Segno che siete fuori…' }
-          : { command: 'back_home', label: 'Siamo tornati', tone: 'plain', busy: 'Segno che siete in casa…' },
-    });
-  }
+  if (away && !away.asked) rows.push(presenceRow(away.outSince, o.now));
 
   // Heat pump: the last reading only while it is recent.
   const reading = o.process && o.process.ts !== null && o.now - o.process.ts <= PROCESS_OLD_SEC ? o.process.values : null;
