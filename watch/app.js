@@ -1,4 +1,2 @@
-import { BaseApp } from '@zeppos/zml/base-app'
-
-// The library keeps its connection to the phone in globalData.
-App(BaseApp({ globalData: {} }))
+// Without the messaging library: it would connect to the phone here, also for each service (shared/messages.js).
+App({ globalData: {} })
