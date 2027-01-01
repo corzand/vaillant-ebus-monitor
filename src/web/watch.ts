@@ -55,6 +55,13 @@ export interface WatchAnswer {
   rows: WatchRow[];
   /** After a command: how it went. */
   outcome?: { done: boolean; message: string };
+  /**
+   * A question to show as a notification, with the app closed; the app knows its two answers. The same `id`
+   * is the same question. Absent: none, and one shown before is taken away.
+   */
+  notice?: { id: string; title: string; text: string };
+  /** In how many seconds to look again for a `notice`; absent: there are no questions here. */
+  checkSec?: number;
 }
 
 /** What the overview does not carry. */
@@ -64,7 +71,7 @@ export interface WatchExtras {
   /** The electric radiator's routine, `offTs` its last "off"; null = not available. */
   radiator: { running: boolean; boostUntil: UnixSeconds | null; target: number; block: RadiatorBlock | null; offTs: UnixSeconds | null } | null;
   /** The "away" switch, and whether the household was asked if it is at home; null = there is none. */
-  away: { outSince: UnixSeconds | null; asked: { lastSeen: UnixSeconds | null } | null } | null;
+  away: { outSince: UnixSeconds | null; asked: { ts: UnixSeconds; lastSeen: UnixSeconds | null } | null; checkSec?: number | undefined } | null;
   /** The bathroom's temperature, null when old or not read. */
   bathTemp: number | null;
 }
@@ -226,13 +233,16 @@ export function watchAnswer(o: OverviewAnswer, extras: WatchExtras, outcome?: Co
   }
 
   // A question waits for its answer, one of two buttons in two cards.
+  let notice: WatchAnswer['notice'];
   if (away?.asked) {
-    const { lastSeen } = away.asked;
+    const { ts, lastSeen } = away.asked;
+    const quiet = lastSeen === null ? 'nessun movimento in bagno' : `nessun movimento ${sinceText(lastSeen, o.now)}`;
+    notice = { id: String(ts), title: 'Siete in casa?', text: `Il termosifone scalda il bagno: ${quiet}.` };
     rows.push(
       {
         label: 'Domanda',
         value: 'Siete in casa?',
-        detail: lastSeen === null ? 'nessun movimento in bagno' : `nessun movimento ${sinceText(lastSeen, o.now)}`,
+        detail: quiet,
         tone: 'warn',
         button: { command: 'back_home', label: 'Siamo in casa', tone: 'go', busy: 'Segno che siete in casa…' },
       },
@@ -312,5 +322,7 @@ export function watchAnswer(o: OverviewAnswer, extras: WatchExtras, outcome?: Co
     ...(recirc ? { button: pumpButton(recirc) } : {}),
     rows,
     ...(outcome ? { outcome: outcomeOf(outcome, extras) } : {}),
+    ...(notice ? { notice } : {}),
+    ...(away?.checkSec === undefined ? {} : { checkSec: away.checkSec }),
   };
 }

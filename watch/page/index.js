@@ -1,7 +1,10 @@
 import { BasePage } from '@zeppos/zml/base-page'
+import { queryPermission, requestPermission } from '@zos/app'
+import { getAllAppServices, start, stop } from '@zos/app-service'
 import { getDeviceInfo, SCREEN_SHAPE_ROUND } from '@zos/device'
 import { resetPageBrightTime, setPageBrightTime } from '@zos/display'
 import { scrollTo } from '@zos/page'
+import { localStorage } from '@zos/storage'
 import * as ui from '@zos/ui'
 import { COLORS, layout } from '../shared/layout'
 
@@ -9,6 +12,29 @@ import { COLORS, layout } from '../shared/layout'
 const TIMEOUT_MS = 20000
 /** A confirmation takes no touch before this: the second of a double one would give the command. */
 const CONFIRM_AFTER_MS = 700
+/** The service that shows home's questions with the app closed, and what the watch asks the user for it. */
+const NOTICES = 'app-service/notices'
+const PERMISSIONS = ['device:os.bg_service', 'device:os.notification']
+const GRANTED = 2
+
+const noticesRun = () => getAllAppServices().some((file) => file.includes('notices'))
+/** Whether the user wants them. Without the watch's storage the page works all the same. */
+const wanted = {
+  read() {
+    try {
+      return localStorage.getItem('notices') === 'on'
+    } catch {
+      return false
+    }
+  },
+  write(on) {
+    try {
+      localStorage.setItem('notices', on ? 'on' : 'off')
+    } catch {
+      // Only the new start after the watch was switched off is lost.
+    }
+  },
+}
 
 const measure = (text, size, width) => ui.getTextLayout(text, { text_size: size, text_width: width, wrapped: 1 }).height
 
@@ -56,6 +82,8 @@ Page(
       const { width, height, screenShape } = getDeviceInfo()
       this.state.screen = { width, height, round: screenShape === SCREEN_SHAPE_ROUND }
       this.refresh()
+      // Turned on by the user, and stopped since: the watch was switched off, or another app took its place.
+      if (wanted.read() && !noticesRun()) this.startNotices()
     },
 
     render() {
@@ -64,13 +92,14 @@ Page(
       // While a command is on its way only its message is shown: nothing to press by mistake.
       const view = sending
         ? { message: sending.busy, busy }
-        : { at: home?.at, rows: home?.rows, button: home?.button, message: message || (home ? '' : 'Leggo da casa…'), tone, asking, busy }
+        : { at: home?.at, rows: home?.rows, button: home?.button, message: message || (home ? '' : 'Leggo da casa…'), tone, asking, notices: home?.checkSec === undefined ? undefined : noticesRun(), busy }
       this.state.widgets = layout(screen, view, measure).map((item) => draw(item, (pressed) => this.press(pressed)))
     },
 
     press({ press, button }) {
       if (this.state.busy) return
       if (press === 'refresh') this.refresh()
+      else if (press === 'notices') this.switchNotices()
       else if (press === 'command') button.confirm ? this.ask(button) : this.command(button)
       else if (!this.state.asking || Date.now() - this.state.askedAt < CONFIRM_AFTER_MS) return
       else if (press === 'confirm') this.command(this.state.asking)
@@ -82,6 +111,38 @@ Page(
       this.state.asking = button
       this.state.askedAt = Date.now()
       this.state.message = ''
+      this.render()
+      scrollTo({ y: 0 })
+    },
+
+    switchNotices() {
+      if (noticesRun()) {
+        wanted.write(false)
+        stop({ file: NOTICES, complete_func: () => this.say('Notifiche spente', 'warn') })
+      } else if (queryPermission({ permissions: PERMISSIONS }).every((code) => code === GRANTED)) this.startNotices()
+      else {
+        requestPermission({
+          permissions: PERMISSIONS,
+          callback: (codes) => (codes.every((code) => code === GRANTED) ? this.startNotices() : this.say('Senza i permessi niente notifiche', 'warn')),
+        })
+      }
+    },
+
+    startNotices() {
+      start({
+        file: NOTICES,
+        complete_func: ({ result }) => {
+          if (result) wanted.write(true)
+          this.say(result ? 'Notifiche attive' : "L'orologio non avvia le notifiche", result ? 'on' : 'warn')
+        },
+      })
+    },
+
+    /** One line under the title. */
+    say(message, tone) {
+      // The page may be closed, or waiting for home: then the answer has its own words.
+      if (this.state.gone || this.state.busy) return
+      Object.assign(this.state, { message, tone })
       this.render()
       scrollTo({ y: 0 })
     },

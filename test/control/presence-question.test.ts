@@ -118,6 +118,35 @@ describe('PresenceQuestion', () => {
     assert.equal(asked().length, 1);
   });
 
+  it('tells the watch when to look again, as seldom as it can', () => {
+    motion = EVENING - 2 * 3600;
+    heating = null;
+    // At noon the evening's question is more than six hours away; the hours may change meanwhile.
+    assert.equal(q.checkSec(at('2026-12-16T12:00')), 6 * 3600);
+    assert.equal(q.checkSec(at('2026-12-16T17:00')), 2.5 * 3600 + 30, 'an hour into the window');
+    motion = EVENING + 1200;
+    assert.equal(q.checkSec(EVENING + 1500), 3300 + 30, 'an hour after the last motion');
+    assert.equal(q.checkSec(motion + 3600 + 60), 300, 'due, and the radiator is not heating now');
+    heating = 'window';
+    q.tick(motion + 3600);
+    assert.deepEqual([q.checkSec(motion + 3660), q.checkSec(motion + 3600 + 900)], [60, 300], 'an answer is waited for');
+    motion += 3700;
+    assert.equal(q.checkSec(motion), 6 * 3600, 'asked already: not again in this window');
+  });
+
+  it('lets the watch sleep while nothing can be asked', async () => {
+    motion = EVENING;
+    await away.set(true, EVENING);
+    assert.equal(q.checkSec(EVENING + 1800), 3600);
+    await away.set(false, EVENING + 1800);
+    // Seen in the last hour of the window: the next one comes first.
+    motion = EVENING + 2 * 3600 + 600;
+    assert.equal(q.checkSec(motion), 6 * 3600);
+    SETTINGS.enabled = false;
+    assert.equal(q.checkSec(EVENING), 6 * 3600);
+    SETTINGS.enabled = true;
+  });
+
   it('asks also when nobody has ever been seen', () => {
     run(EVENING, EVENING + 3600);
     assert.deepEqual(q.pending(EVENING + 3600), { ts: EVENING + 3600, lastSeen: null });

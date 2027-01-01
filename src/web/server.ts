@@ -78,7 +78,7 @@ export interface WebDeps {
   /** The "away" switch (TUYA_STRIP_AWAY_OUTLET), set from the watch; unset = there is none. */
   away?: AwaySwitch;
   /** "Are you at home?" (PRESENCE_QUESTION=on), shown on the watch; unset = never asked. */
-  question?: Pick<PresenceQuestion, 'pending'>;
+  question?: Pick<PresenceQuestion, 'pending' | 'checkSec'>;
   /** The electric radiator's routine (RADIATOR_CONTROL=on); unset = not available. */
   radiatorControl?: RadiatorController;
 }
@@ -404,7 +404,7 @@ function watch(deps: WebDeps, outcome?: CommandOutcome): WatchAnswer {
         radiatorControl && radiator
           ? { running: radiator.running !== null, boostUntil: radiator.boostUntil, target: radiatorControl.getSettings().target, ...radiatorControl.requestState(t) }
           : null,
-      away: away ? { outSince: away.outSince(), asked: deps.question?.pending(t) ?? null } : null,
+      away: away ? { outSince: away.outSince(), asked: deps.question?.pending(t) ?? null, checkSec: deps.question?.checkSec(t) } : null,
       bathTemp: bath && bath.lastTs !== null && t - bath.lastTs <= BATH_OLD_SEC ? bath.lastTemp : null,
     },
     outcome,

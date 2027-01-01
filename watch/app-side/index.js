@@ -1,5 +1,6 @@
 import { BaseSideService } from '@zeppos/zml/base-side'
 import { answerOf, parseLink, requestOf } from '../shared/link'
+import { pack } from '../shared/messages'
 
 /** Runs in the Zepp app on the phone: the watch has no network of its own. */
 async function askHome(service, command) {
@@ -14,12 +15,34 @@ async function askHome(service, command) {
   }
 }
 
+/** How the last answer went: told at once, and again at the next look, in case nobody was listening. */
+let said
+const SAID_MS = 15 * 60000
+
+/** To the service that shows the notifications (app-service/notices.js). Silence, when home says nothing. */
+function tellNews(service, home) {
+  if (said && Date.now() - Number(said.id) > SAID_MS) said = undefined
+  const news = { ...(home.error ? {} : { ask: home.notice ?? null, checkSec: home.checkSec ?? 6 * 3600 }), ...(said ? { say: said } : {}) }
+  if (Object.keys(news).length > 0) service.call({ method: 'notice.news', news: pack(news) })
+}
+
 AppSideService(
   BaseSideService({
     onRequest(req, reply) {
       // Only our method: the library's own requests are answered by the library.
       if (req.method === 'home.read') askHome(this).then((answer) => reply(null, answer))
       else if (req.method === 'home.command') askHome(this, String(req.params.command)).then((answer) => reply(null, answer))
+    },
+
+    /** From the services, which do not wait. */
+    async onCall(call) {
+      if (call.method === 'notice.look') tellNews(this, await askHome(this))
+      else if (call.method === 'notice.answer') {
+        const home = await askHome(this, String(call.command))
+        const done = home.outcome?.done === true
+        said = { id: String(Date.now()), title: done ? 'Fatto' : 'Risposta non confermata', text: done ? home.outcome.message : 'Apri «Casa» e controlla' }
+        tellNews(this, home)
+      }
     },
   }),
 )

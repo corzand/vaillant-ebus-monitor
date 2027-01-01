@@ -40,7 +40,8 @@ export function requestOf(link, command) {
  */
 /** @typedef {{ label: string, value: string, detail?: string, tone: string, button?: Button }} Row */
 /** @typedef {{ done: boolean, message: string }} Outcome How a command went. */
-/** @typedef {{ at: string, rows: Row[], button?: Button, outcome?: Outcome, error?: undefined } | { error: string }} Answer */
+/** @typedef {import('./notices.js').Notice} Notice */
+/** `checkSec`: when to look again for a `notice`; absent when this home never asks. @typedef {{ at: string, rows: Row[], button?: Button, outcome?: Outcome, notice?: Notice, checkSec?: number, error?: undefined } | { error: string }} Answer */
 
 /**
  * What the watch gets of the server's response: its rows, or one line that says what to do.
@@ -61,12 +62,14 @@ export function answerOf(res) {
       return { error: 'Accesso rifiutato: controlla il codice sul telefono' }
     }
   }
-  const data = /** @type {{ v?: unknown, at?: unknown, rows?: unknown, button?: Button, outcome?: Outcome } | null | undefined} */ (body)
+  const data = /** @type {{ v?: unknown, at?: unknown, rows?: unknown, button?: Button, outcome?: Outcome, notice?: Notice, checkSec?: number } | null | undefined} */ (body)
   if (!data || !Array.isArray(data.rows)) return { error: 'Risposta non valida' }
   if (data.v !== 1) return { error: "Aggiorna l'app dell'orologio" }
   /** @type {Answer} */
   const answer = { at: String(data.at), rows: data.rows }
   if (data.button) answer.button = data.button
   if (data.outcome) answer.outcome = data.outcome
+  if (data.notice) answer.notice = data.notice
+  if (data.checkSec !== undefined) answer.checkSec = data.checkSec
   return answer
 }

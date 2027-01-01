@@ -147,15 +147,19 @@ describe('watch rows', () => {
   });
 
   it('puts a question before everything but the problems, with its two answers', () => {
-    const asked = (lastSeen: number | null) => watchAnswer(overview({ problems: [{ kind: 'clock' }] }), { ...EXTRAS, away: { outSince: null, asked: { lastSeen } } }).rows;
-    const rows = asked(NOW - 3700);
+    const answer = (lastSeen: number | null) => watchAnswer(overview({ problems: [{ kind: 'clock' }] }), { ...EXTRAS, away: { outSince: null, asked: { ts: NOW - 60, lastSeen }, checkSec: 60 } });
+    const { rows, notice, checkSec } = answer(NOW - 3700);
+    assert.deepEqual([notice, checkSec], [{ id: String(NOW - 60), title: 'Siete in casa?', text: 'Il termosifone scalda il bagno: nessun movimento dalle 14:05.' }, 60]);
     assert.deepEqual(rows.slice(0, 3).map((r) => [r.label, r.value, r.button?.command, r.button?.label]), [
       ['Attenzione', '1 avviso', undefined, undefined],
       ['Domanda', 'Siete in casa?', 'back_home', 'Siamo in casa'],
       ['Presenza', 'In casa', 'going_out', 'Siamo fuori'],
     ]);
     assert.equal(rows[1]!.detail, 'nessun movimento dalle 14:05');
-    assert.equal(asked(null)[1]!.detail, 'nessun movimento in bagno');
+    assert.equal(answer(null).rows[1]!.detail, 'nessun movimento in bagno');
+    // Nothing asked: when to look again, and nothing to show. No questions in this home: neither.
+    const without = (checkSec?: number) => Object.keys(watchAnswer(overview(), { ...EXTRAS, away: { outSince: null, asked: null, checkSec } })).filter((k) => k === 'notice' || k === 'checkSec');
+    assert.deepEqual([without(900), without()], [['checkSec'], []]);
     assert.equal(rows.filter((r) => r.label === 'Presenza').length, 1);
   });
 
@@ -272,7 +276,7 @@ describe('/api/watch', () => {
       recircControl: control,
       radiatorControl: radiator,
       away,
-      question: { pending: () => question },
+      question: { pending: () => question, checkSec: () => 900 },
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
