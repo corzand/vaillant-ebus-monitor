@@ -42,7 +42,7 @@ describe('alarm API', () => {
       access: { verify: async (t) => (t === 'me' ? 'me@example.org' : null) },
       watchAccess: { verify: async (t) => (t === 'watch' ? 'orologio' : null) },
       ...(configured ? { alarm } : {}),
-      ...(control ? { alarmControl: new AlarmControl(alarm, log, 1) } : {}),
+      ...(control ? { alarmControl: new AlarmControl(alarm, { areas: true, gate: 0 }, log, 1) } : {}),
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/alarm`;
@@ -87,7 +87,7 @@ describe('alarm API', () => {
   });
 
   it('shows the alarm to who has logged in, once asked to connect', async () => {
-    assert.deepEqual((await call('', LOGIN)).body, { available: true, locked: false, areasControl: false, connection: 'off', failure: null, panel: null, readTs: null });
+    assert.deepEqual((await call('', LOGIN)).body, { available: true, locked: false, areasControl: false, gateOutput: null, connection: 'off', failure: null, panel: null, readTs: null });
     assert.equal(fake.sessions, 0);
     assert.equal((await call('/connect', LOGIN, 'POST')).body.connection, 'connecting');
     const body = await live();
@@ -138,6 +138,17 @@ describe('alarm API', () => {
     const others: Record<string, string>[] = [{}, WATCH, { 'cf-access-jwt-assertion': 'forged' }, { ...LOGIN, 'sec-fetch-site': 'cross-site' }];
     for (const who of others) assert.equal((await call('/areas', who, 'POST', set)).status, 403);
     assert.equal((await call('/areas', { ...LOGIN, 'content-type': 'text/plain' }, 'POST', set)).status, 415);
+    for (const who of others) assert.equal((await call('/gate', who, 'POST', { output: 0 })).status, 403);
     assert.equal(fake.sent.length, 1, 'only the login');
+  });
+
+  it("presses the gate's button for who has logged in", async () => {
+    assert.equal((await call('/gate', LOGIN, 'POST', { output: 0 })).status, 404, 'off');
+    await again(true, true);
+    assert.equal((await live()).gateOutput, 0);
+    assert.equal((await call('/gate', LOGIN, 'POST', { output: 'x' })).status, 400);
+    assert.equal((await call('/gate', LOGIN, 'POST', { output: 1 })).status, 404);
+    assert.equal((await call('/gate', LOGIN, 'POST', { output: 0 })).status, 200);
+    assert.equal((await call('/gate', LOGIN, 'POST', { output: 0 })).status, 409, 'again at once');
   });
 });
