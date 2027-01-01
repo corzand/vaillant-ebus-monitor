@@ -29,6 +29,7 @@ import { RecircInputs } from './recirc/inputs.ts';
 import { AwaySwitch } from './control/away.ts';
 import { PresenceQuestion } from './control/presence-question.ts';
 import { OutletGuard } from './control/outlet-guard.ts';
+import { HomeLights } from './control/lights.ts';
 import { RadiatorController } from './control/radiator.ts';
 import { RecircController } from './control/recirc.ts';
 import { lastMotion, storeMotion } from './recirc/store.ts';
@@ -119,6 +120,9 @@ const question =
 const radiatorMotion =
   radiatorControl && config.hue && !config.recirc?.hue ? new HueMotion(config.hue, () => storeMotion(db, Math.floor(Date.now() / 1000)), log) : undefined;
 
+// The home's lights, in the dashboard: shown with the Hue bridge, switched only with HUE_LIGHTS_CONTROL=on.
+const lights = config.hue ? new HomeLights(config.hue, config.lightsControl, log) : undefined;
+
 const jobs = new Jobs({
   db,
   store,
@@ -191,6 +195,7 @@ const server = createWebServer({
   ...(recircInputs ? { recirc: recircInputs } : {}),
   ...(recircControl ? { recircControl } : {}),
   ...(radiatorControl ? { radiatorControl } : {}),
+  ...(lights ? { lights } : {}),
   ...(away ? { away } : {}),
   ...(question ? { question } : {}),
 });
@@ -229,6 +234,7 @@ server.listen(config.httpPort, () =>
     dhwOutletGuard: config.dhwOutletGuard,
     bathTemp: config.hue ? 'hue' : 'off',
     radiatorControl: radiatorControl ? (radiatorControl.getSettings().enabled ? 'on' : 'off in the dashboard') : 'off',
+    lights: lights ? (lights.control ? 'hue, control on' : 'hue, shown only') : 'off',
     awaySwitch: away ? `outlet ${config.strip!.awayOutlet}` : 'none',
     presenceQuestion: Boolean(question),
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',

@@ -9,7 +9,8 @@
  *   of minute readings; the pump is stuck on for 40 minutes once, to show the alert;
  * - a fake Shelly with the electric radiator on port 8096, with the same 7 days; its routine can be turned
  *   on in the dashboard, and from its first command the radiator and the bathroom follow it;
- * - a fake Hue bridge with the bathroom's sensor on port 8095, with the same 7 days of temperatures.
+ * - a fake Hue bridge with the bathroom's sensor on port 8095, with the same 7 days of temperatures, and a
+ *   few lamps in three rooms that can be switched in the dashboard (Casa).
  * Delete ./data/dev.db to regenerate the history.
  */
 import { existsSync, mkdirSync } from 'node:fs';
@@ -77,6 +78,7 @@ if (process.env['SHELLY_RADIATOR_HOST'] === undefined) process.env['RADIATOR_CON
 process.env['SHELLY_RADIATOR_HOST'] ??= '127.0.0.1';
 process.env['SHELLY_RADIATOR_PORT'] ??= String(FAKE_SHELLY_PORT);
 const fakeHue = new FakeHue();
+if (process.env['HUE_BRIDGE'] === undefined) process.env['HUE_LIGHTS_CONTROL'] ??= 'on';
 process.env['HUE_BRIDGE'] ??= `http://127.0.0.1:${FAKE_HUE_PORT}`;
 process.env['HUE_KEY'] ??= fakeHue.key;
 const dbPath = process.env['DB_PATH'];

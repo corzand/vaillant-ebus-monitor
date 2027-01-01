@@ -6,6 +6,7 @@
   import Dhw from './sections/Dhw.svelte';
   import Energy from './sections/Energy.svelte';
   import Events from './sections/Events.svelte';
+  import Home from './sections/Home.svelte';
   import Heating from './sections/Heating.svelte';
   import HeatingNow from './sections/heating/Now.svelte';
   import Overview from './sections/Overview.svelte';
@@ -77,6 +78,8 @@
         {/if}
         {#if $route.id === 'energy'}
           <Energy />
+        {:else if $route.id === 'home'}
+          <Home />
         {:else if $route.id === 'heating'}
           <Heating />
         {:else if $route.id === 'dhw'}

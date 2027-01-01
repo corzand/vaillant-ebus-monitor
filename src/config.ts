@@ -89,8 +89,9 @@ export interface Config {
    */
   recirc: RecircInputsConfig | undefined;
   /**
-   * The Hue bridge with the bathroom's sensor (HUE_BRIDGE, HUE_KEY, HUE_MOTION_SENSOR), read only: its
-   * temperature is read whenever it is set, motion only for the recirculation.
+   * The Hue bridge with the bathroom's sensor (HUE_BRIDGE, HUE_KEY, HUE_MOTION_SENSOR): its
+   * temperature is read whenever it is set, motion only for the recirculation, and the home's lights are
+   * shown. Read only, but for the lights with `lightsControl`.
    */
   hue: HueConfig | undefined;
   /**
@@ -104,6 +105,11 @@ export interface Config {
    * also turned on in the dashboard. Needs SHELLY_RADIATOR_HOST and the Hue bridge.
    */
   radiatorControl: boolean;
+  /**
+   * HUE_LIGHTS_CONTROL=on: the dashboard may switch the lights of the Hue bridge (src/control/lights.ts),
+   * only when a person asks. Without it they are only shown. Needs HUE_BRIDGE.
+   */
+  lightsControl: boolean;
   /**
    * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
    * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
@@ -178,6 +184,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     hue: hueConfig(env),
     recircControl: recircControl(env),
     radiatorControl: radiatorControl(env),
+    lightsControl: lightsControl(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
     resident: residentConfig(env),
@@ -398,6 +405,12 @@ function recircControl(env: NodeJS.ProcessEnv): boolean {
 function radiatorControl(env: NodeJS.ProcessEnv): boolean {
   if (env['RADIATOR_CONTROL'] !== 'on') return false;
   if (!env['SHELLY_RADIATOR_HOST'] || !env['HUE_BRIDGE']) throw new Error('RADIATOR_CONTROL=on needs SHELLY_RADIATOR_HOST and HUE_BRIDGE');
+  return true;
+}
+
+function lightsControl(env: NodeJS.ProcessEnv): boolean {
+  if (env['HUE_LIGHTS_CONTROL'] !== 'on') return false;
+  if (!env['HUE_BRIDGE']) throw new Error('HUE_LIGHTS_CONTROL=on needs HUE_BRIDGE and HUE_KEY');
   return true;
 }
 

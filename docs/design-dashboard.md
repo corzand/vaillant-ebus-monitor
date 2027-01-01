@@ -39,13 +39,13 @@ Il codice sta quasi tutto in `web/src/main.ts`, circa 1 200 righe che costruisco
 
 - **Una sola pagina, le sezioni come viste**, ognuna con il suo indirizzo:
   - `#/` Panoramica;
-  - `#/energia`, `#/riscaldamento`, `#/acqua-calda`, `#/eventi`;
+  - `#/casa`, `#/energia`, `#/riscaldamento`, `#/acqua-calda`, `#/eventi`;
   - approfondimenti come `#/energia/ricariche`, `#/energia/offerte` e `#/riscaldamento/cicli`.
 - **Periodo e confronto nell'indirizzo**: `?range=7` oppure `?from=…&to=…` come oggi, più `&cmp=prev` o `&cmp=year`. Stanno prima del cancelletto e la sezione dopo, per esempio `/?range=7#/energia`: i vecchi segnalibri `?range=` funzionano ancora e cambiare sezione non tocca il periodo.
 - **Layout**:
   - in alto il titolo e lo stato;
-  - sul PC le sezioni sono schede in alto; sul telefono, sotto i 640 px, una barra fissa in basso con cinque icone ed etichette;
-  - la barra del periodo sta nelle sezioni, non nella Panoramica. Sul telefono si riduce a una riga che si apre toccandola.
+  - sul PC le sezioni sono schede in alto; sul telefono, sotto i 640 px, una barra fissa in basso con sei icone ed etichette;
+  - la barra del periodo sta nelle sezioni, non nella Panoramica né in Casa. Sul telefono si riduce a una riga che si apre toccandola.
 - **Dati**:
   - ogni sezione chiede all'API i suoi dati quando si apre o cambia il periodo;
   - le risposte restano in memoria per periodo;
@@ -210,3 +210,5 @@ Non ha barra del periodo. Dall'alto in basso:
 | 33 | Riscaldamento: "Adesso" sopra la barra del periodo, le impostazioni in fondo; niente più vecchio assetto, né nella sezione né nel report delle 8 (richiesta dell'utente, 13 dicembre) | l'ordine del passo 5 | lo stato attuale non dipende dal periodo; le impostazioni si guardano di rado; il riferimento dell'1–8 novembre non serve più |
 | 34 | Sotto il giorno le barre dell'energia sono in kWh all'ora (kW medi), anche quando ogni barra è un quarto d'ora; giorni e mesi restano in kWh; ogni asse dice la sua unità e le tacche sono tonde (richiesta dell'utente, 13 dicembre) | kWh per barra | una ricarica a 3,6 kW faceva barre da 0,9 kWh e la scala non tornava |
 | 35 | "Chi consuma" con la colonna "Rete": la quota dei kWh di ogni parte arrivata dalla rete, divisa quarto d'ora per quarto d'ora come la spesa (richiesta dell'utente, 15 dicembre) | solo kWh ed € | a parità di kWh due parti possono costare diverso, perché una ha consumato con il sole e l'altra di notte: senza la quota sembra un errore |
+| 36 | Sezione Casa con le luci Hue, subito dopo la Panoramica e senza periodo; comandi stanza per stanza e luce per luce, scene usate di recente per prime (1º gennaio 2027) | luci nella Panoramica | la Panoramica resta una pagina da leggere, senza pulsanti che si premono per sbaglio; Casa accoglierà anche i prossimi dispositivi |
+| 37 | Cursore della luminosità: lo zero spegne, il comando parte al rilascio, e quello di una stanza cambia solo le luci già accese (1º gennaio 2027) | comando a ogni movimento; la stanza intera | il Bridge regge pochi comandi al secondo; abbassare una luce non deve accenderne un'altra accanto a chi dorme |

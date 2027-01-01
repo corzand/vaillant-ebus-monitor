@@ -2,8 +2,8 @@ import { request as httpRequest, type ClientRequest, type IncomingMessage } from
 import { request as httpsRequest } from 'node:https';
 
 /**
- * A Philips Hue bridge's local API v2, read only: nothing here can send anything but a GET. The bridge's
- * certificate is self-signed, so it is not checked: the bridge is on the LAN.
+ * A Philips Hue bridge's local API v2, read only: nothing here can send anything but a GET (the lights'
+ * commands are in src/control/lights.ts). The bridge's certificate is self-signed, so it is not checked: the bridge is on the LAN.
  */
 
 export interface HueConfig {

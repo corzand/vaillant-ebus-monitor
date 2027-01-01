@@ -167,6 +167,14 @@ describe('electric radiator settings', () => {
     assert.throws(() => loadConfig({ ...radiator, SHELLY_RADIATOR_HOST: '', RADIATOR_CONTROL: 'on' }), /RADIATOR_CONTROL=on needs/);
     assert.throws(() => loadConfig({ SHELLY_RADIATOR_HOST: '10.0.0.4', RADIATOR_CONTROL: 'on' }), /RADIATOR_CONTROL=on needs/);
   });
+
+  it('switches the lights only with HUE_LIGHTS_CONTROL=on, which needs the bridge', () => {
+    const hue = { HUE_BRIDGE: '10.0.0.6', HUE_KEY: 'key' };
+    assert.equal(loadConfig(hue).lightsControl, false);
+    assert.equal(loadConfig({ ...hue, HUE_LIGHTS_CONTROL: 'yes' }).lightsControl, false);
+    assert.equal(loadConfig({ ...hue, HUE_LIGHTS_CONTROL: 'on' }).lightsControl, true);
+    assert.throws(() => loadConfig({ HUE_LIGHTS_CONTROL: 'on' }), /HUE_LIGHTS_CONTROL=on needs/);
+  });
 });
 
 describe('watch access', () => {
