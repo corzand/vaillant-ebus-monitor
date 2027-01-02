@@ -20,7 +20,7 @@ voce ──▶ Echo ──Matter, in casa──▶ pdc-voice ──▶ app, /api
 
 ## Come si comporta
 
-L'assistente dice «ok» subito, ma la centrale ci mette una ventina di secondi a collegarsi. Per questo ci sono due sensori finti, che si aprono per 10 secondi quando si sa com'è andata.
+L'assistente dice «ok» subito, ma alla centrale ci si collega in 10–40 secondi, e ogni tanto il primo tentativo fallisce. Per questo ci sono due sensori finti, che si aprono per 10 secondi quando si sa com'è andata.
 
 | Dispositivo | Che cosa fa |
 |---|---|
@@ -32,7 +32,7 @@ L'assistente dice «ok» subito, ma la centrale ci mette una ventina di secondi 
 
 - I tre interruttori si rispengono da soli, e spegnerli non fa niente.
 - **Con qualcosa di aperto l'area non si inserisce:** a voce nessuno ha visto che cosa resterebbe escluso. Dalla dashboard si può fare lo stesso.
-- Un comando che non riesce a partire entro 45 secondi non parte più.
+- Un comando che non riesce a partire in tempo non parte più: 45 secondi per il cancello, che non deve muoversi molto dopo; 100 per l'area, che ha il tempo di un secondo tentativo.
 - **Cancello:** è un pulsante, come sul telecomando, quindi «apri» su un cancello già aperto lo chiude. Ripetere «apri il cancello» mentre si muove non lo ferma: per 25 secondi dall'ultima pressione la voce viene ignorata. Per fermarlo usa il telecomando, l'orologio o la dashboard.
 - Se l'app Pyronix è collegata alla centrale, il comando a voce non riesce.
 

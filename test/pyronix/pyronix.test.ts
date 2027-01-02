@@ -137,10 +137,10 @@ describe('pyronix: the alarm', () => {
   });
 
   it('tries the connection again when the cloud does not hear the panel or drops it', async () => {
-    fake.refusals.push('n', 'n');
+    fake.refusals.push('n', '?', 'n');
     const a = make();
     a.connect();
-    await seen(a, (v) => v.connection === 'live', 'live at the third try');
+    await seen(a, (v) => v.connection === 'live', 'live at the fourth try');
     fake.drop();
     await seen(a, (v) => v.connection !== 'live', 'dropped');
     assert.equal((await seen(a, (v) => v.connection === 'live', 'live again')).failure, null);

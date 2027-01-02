@@ -22,7 +22,7 @@ describe('voice commands', () => {
   let control: AlarmControl;
   let mails: string[];
   const make = (powers: VoicePowers = { gate: true, area: 0 }, times = {}): VoiceControl =>
-    new VoiceControl({ alarm, control, powers, notifier: { send: async (subject, text) => void mails.push(`${subject}: ${text}`) }, log: silentLogger, times: { pollMs: 5, connectMs: 2000, exitMs: 1000, ...times } });
+    new VoiceControl({ alarm, control, powers, notifier: { send: async (subject, text) => void mails.push(`${subject}: ${text}`) }, log: silentLogger, times: { pollMs: 5, connectMs: { gate: 2000, area: 2000 }, exitMs: 1000, ...times } });
   /** What was sent besides the logins. */
   const commands = (): string[] => fake.sent.filter((b) => b[0] !== 0x2c).map((b) => b.toString('hex'));
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -93,9 +93,16 @@ describe('voice commands', () => {
     assert.deepEqual(commands(), []);
   });
 
+  it('waits for a second try for an area, and not for the gate', async () => {
+    fake.refusals.push('n', 'n', 'n');
+    const voice = make({ gate: true, area: 0 }, { connectMs: { gate: 30, area: 2000 } });
+    assert.deepEqual(await Promise.all([voice.run('gate'), voice.run('set')]), ['unreachable', 'done']);
+    assert.deepEqual(commands(), ['2d0100']);
+  });
+
   it('drops a command that cannot leave in time', async () => {
     fake.refusals.push(...'nnnnnnnnnn');
-    const voice = make({ gate: true, area: 0 }, { connectMs: 60 });
+    const voice = make({ gate: true, area: 0 }, { connectMs: { gate: 60, area: 60 } });
     assert.deepEqual(await Promise.all([voice.run('gate'), voice.run('set')]), ['unreachable', 'unreachable']);
     fake.refusals.length = 0;
     alarm.connect();

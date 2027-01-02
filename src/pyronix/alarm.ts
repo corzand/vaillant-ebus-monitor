@@ -33,6 +33,9 @@ export interface AlarmView {
   readTs: UnixSeconds | null;
 }
 
+/** Failures that another try may not meet again. */
+const AGAIN: readonly PyronixFailure[] = ['notPolling', 'offline', 'protocol'];
+
 const now = (): UnixSeconds => Math.floor(Date.now() / 1000);
 
 export class HomeAlarm {
@@ -147,7 +150,8 @@ export class HomeAlarm {
     this.log('warn', 'alarm panel not connected', { error: error.message });
     this.failure = error.kind;
     if (error.kind === 'credentials') this.refusedTs = now();
-    if ((error.kind === 'notPolling' || error.kind === 'offline') && this.tries < this.times.retries && this.wanted()) {
+    // `protocol` too: a new session may begin with what was left of the one before.
+    if (AGAIN.includes(error.kind) && this.tries < this.times.retries && this.wanted()) {
       this.retry = setTimeout(() => {
         this.retry = null;
         if (this.wanted()) this.open();

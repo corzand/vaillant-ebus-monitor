@@ -33,8 +33,11 @@ export interface VoicePowers {
 }
 
 interface VoiceTimes {
-  /** A connection takes some twenty seconds, and may need a second try. After this the command is dropped. */
-  connectMs: number;
+  /**
+   * After this without a connection the command is dropped. Measured: 11 to 36 seconds, and one try in four fails.
+   * An area waits for a second try; a gate must not move long after it was asked to.
+   */
+  connectMs: { gate: number; area: number };
   /** An area counts down before it is set. */
   exitMs: number;
   /**
@@ -44,7 +47,7 @@ interface VoiceTimes {
   gateMs: number;
   pollMs: number;
 }
-const TIMES: VoiceTimes = { connectMs: 45_000, exitMs: 150_000, gateMs: 25_000, pollMs: 250 };
+const TIMES: VoiceTimes = { connectMs: { gate: 45_000, area: 100_000 }, exitMs: 150_000, gateMs: 25_000, pollMs: 250 };
 
 const SAID: Record<VoiceCommand, string> = { gate: 'apri il cancello', set: "inserisci l'allarme", unset: "disinserisci l'allarme" };
 const IN_FORCE: readonly (AreaState | null)[] = ['set', 'alarm'];
@@ -99,7 +102,7 @@ export class VoiceControl {
   }
 
   private async gate(): Promise<VoiceResult> {
-    if (!(await this.connected())) return 'unreachable';
+    if (!(await this.connected(this.times.connectMs.gate))) return 'unreachable';
     // Somebody may have pressed a button in the meantime.
     if (this.gateJustPressed()) return 'repeated';
     return this.d.control.pressGate(this.d.control.powers.gate!, 'voice') === 'sent' ? 'done' : 'unreachable';
@@ -108,7 +111,7 @@ export class VoiceControl {
   private async area(action: 'set' | 'unset'): Promise<VoiceResult> {
     const mine = ++this.lastArea;
     const area = this.powers.area!;
-    const connected = await this.connected();
+    const connected = await this.connected(this.times.connectMs.area);
     if (mine !== this.lastArea) return 'repeated';
     if (!connected) return 'unreachable';
     // Never with something left out: nobody has seen what.
@@ -131,10 +134,10 @@ export class VoiceControl {
     return IN_FORCE.includes(state);
   }
 
-  private async connected(): Promise<boolean> {
+  private async connected(waitMs: number): Promise<boolean> {
     const { alarm } = this.d;
     if (alarm.connect().connection === 'off') return false;
-    await this.until(() => alarm.look().connection !== 'connecting', this.times.connectMs);
+    await this.until(() => alarm.look().connection !== 'connecting', waitMs);
     return alarm.livePanel() !== null;
   }
 
