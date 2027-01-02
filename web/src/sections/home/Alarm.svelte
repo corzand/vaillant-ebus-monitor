@@ -19,7 +19,7 @@
   /**
    * The home's alarm. The panel takes one session at a time and the phone's app needs it too: the page connects
    * when a person presses, and by asking every couple of seconds says that somebody is still looking. Areas are
-   * set and unset, and the gate's button pressed, only while it is live and after a confirmation.
+   * set and unset, after a confirmation, and the gate's button pressed, at once, only while it is live.
    */
   const POLL_MS = 2_000;
   const JSON_HEADERS = { 'content-type': 'application/json' };
@@ -34,8 +34,8 @@
   let sending = $state(false);
   let notice = $state<{ text: string; good: boolean } | null>(null);
 
-  /** The gate's button: waiting for its confirmation, or its answer. */
-  let gate = $state<'asking' | 'sending' | null>(null);
+  /** The gate's button was pressed and has no answer yet. */
+  let pressing = $state(false);
   let gateNotice = $state<{ text: string; good: boolean } | null>(null);
 
   const open = $derived(answer?.available && !answer.locked ? answer : null);
@@ -80,7 +80,7 @@
   }
 
   async function pressGate(output: number): Promise<void> {
-    gate = 'sending';
+    pressing = true;
     gateNotice = null;
     try {
       answer = await api<AlarmAnswer>('/api/alarm/gate', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ output }) });
@@ -90,14 +90,12 @@
       const lost = err instanceof TypeError || err instanceof SyntaxError;
       gateNotice = { text: lost ? 'Nessuna risposta, ma il comando può essere partito: controlla il cancello prima di riprovare' : (err as Error).message, good: false };
     }
-    gate = null;
+    pressing = false;
   }
 
   // A question left open must not come back with the connection, minutes later.
   $effect(() => {
-    if (open?.connection === 'live') return;
-    asking = null;
-    if (gate === 'asking') gate = null;
+    if (open?.connection !== 'live') asking = null;
   });
   $effect(() => {
     look();
@@ -205,21 +203,10 @@
             <li>
               <div>
                 <div>{output.name}</div>
-                <div class="sub">Uscita della centrale</div>
+                <div class="sub">{open.gateOutput === output.id ? 'Vale come il pulsante del telecomando' : 'Uscita della centrale'}</div>
               </div>
               {#if open.gateOutput === output.id && open.connection === 'live'}
-                {#if gate === null}
-                  <button type="button" class="press" onclick={() => ((gate = 'asking'), (gateNotice = null))}>Aziona…</button>
-                {:else}
-                  <div class="confirm" role="group" aria-labelledby="gate-question">
-                    <p id="gate-question"><strong>Azionare {output.name}?</strong></p>
-                    <p class="sub">Vale come il pulsante del telecomando: se si sta muovendo può fermarsi, se è aperto può chiudersi.</p>
-                    <div class="buttons">
-                      <button type="button" class="go" disabled={gate === 'sending'} onclick={() => void pressGate(output.id)}>{gate === 'sending' ? 'Invio…' : 'Aziona'}</button>
-                      <button type="button" disabled={gate === 'sending'} onclick={() => (gate = null)}>Annulla</button>
-                    </div>
-                  </div>
-                {/if}
+                <button type="button" class="press" disabled={pressing} onclick={() => void pressGate(output.id)}>{pressing ? 'Invio…' : 'Aziona'}</button>
               {/if}
               {#if gateNotice && open.gateOutput === output.id}
                 <p class={gateNotice.good ? 'notice' : 'warn'} role="status">{gateNotice.text}.</p>
@@ -290,13 +277,11 @@
     border-top: 1px solid var(--border);
   }
 
-  .confirm,
   li > p {
     flex-basis: 100%;
   }
 
-  .commands p,
-  .confirm p {
+  .commands p {
     margin: 0 0 10px;
   }
 

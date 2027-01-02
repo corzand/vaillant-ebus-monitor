@@ -35,7 +35,7 @@ export function parseGateCommand(body: unknown): number | null {
   return typeof output === 'number' ? output : null;
 }
 
-/** 0x31 switches an output on; a timed one goes off by itself. Known from the phone's app only: nobody has written of trying it. */
+/** 0x31 switches an output on; a timed one goes off by itself. Tried on a PCX 46 V10.00. */
 export const gatePayload = (output: number): Buffer => Buffer.of(0x31, output, 1);
 
 export type AreasOutcome =
