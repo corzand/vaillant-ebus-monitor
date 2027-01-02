@@ -18,7 +18,9 @@ services:
       - ./data:/data
       - /run/systemd/timesync:/run/timesync:ro
     ports:
-      - "3000:3000"
+      # Only the Pi itself, so the tunnel: everybody logs in with Cloudflare Access, at home too.
+      # DASHBOARD_BIND=0.0.0.0 in .env opens the dashboard, commands included, to the whole home network.
+      - "${DASHBOARD_BIND:-127.0.0.1}:3000:3000"
     networks:
       - ebus
     logging:

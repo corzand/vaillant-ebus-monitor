@@ -1,17 +1,18 @@
 # Accesso remoto (tunnel Cloudflare)
 
-Da fuori casa la dashboard e il Pi si raggiungono attraverso un tunnel Cloudflare, senza aprire porte sul router.
+La dashboard si raggiunge attraverso un tunnel Cloudflare, da casa e da fuori, senza aprire porte sul router. Da fuori casa il tunnel porta anche a SSH.
 
 Il tunnel parte dal Pi verso Cloudflare, su un dominio proprio (qui `example.org`). Il tunnel si chiama `pdc-monitor`.
 
 | Indirizzo | Porta sul Pi | Protezione |
 |---|---|---|
-| `https://pdc.example.org` | dashboard (`localhost:3000`) | Cloudflare Access (codice via email, solo l'email dell'utente), più la verifica del token Access nell'app |
+| `https://pdc.example.org` | dashboard (`localhost:3000`) | Cloudflare Access (login con Google, solo l'account dell'utente), più la verifica del token Access nell'app |
 | `ssh-pdc.example.org` | SSH (`localhost:22`) | Cloudflare Access (email dell'utente o token di servizio `claude-pdc`), più la sola chiave SSH |
 
 **Cloudflare Access** (Zero Trust, piano gratuito, team `<team>.cloudflareaccess.com`).
 - Due applicazioni self-hosted, "Pompa di calore" (`pdc`) e "Pompa di calore SSH" (`ssh-pdc`).
-- Metodo di accesso: One-time PIN, cioè un codice inviato per email. La sessione dura un mese.
+- Metodo di accesso della dashboard: Google, l'unico ammesso da quell'applicazione. La sessione dura un mese.
+- Metodo di accesso di SSH: One-time PIN, cioè un codice inviato per email. Resta come riserva se il login con Google non funziona.
 - Policy "Solo io": l'email dell'utente. Su SSH c'è anche "Claude dal PC": Service Auth con il token di servizio `claude-pdc`.
 - Il token è salvato sul PC in `cloudflare-access-token.txt`, escluso da git.
 
@@ -23,10 +24,24 @@ Il tunnel parte dal Pi verso Cloudflare, su un dominio proprio (qui `example.org
   - scadenza.
 - In alternativa basta la password di `DASHBOARD_PASSWORD`, se impostata.
 - Senza nessuna delle due configurate, rifiuta (403).
-- Dalla rete di casa la dashboard resta aperta come prima.
+- Dalla rete di casa la porta 3000 non risponde: `compose.yml` la apre solo sul Pi stesso, da dove arriva il tunnel. Con `DASHBOARD_BIND=0.0.0.0` nel `.env` risponde a tutta la rete, senza login.
+- Se manca internet la dashboard si apre con `ssh -N -L 3000:127.0.0.1:3000 pi@<IP-DEL-PI>`, poi http://localhost:3000.
 - Impostazioni nel `.env` del Pi: `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`.
 
 **SSH:** sshd vede le connessioni del tunnel come provenienti da `localhost`, e lì accetta solo chiavi (`/etc/ssh/sshd_config.d/10-tunnel.conf`, da `deploy/sshd-tunnel.conf`). Dalla rete di casa non cambia niente.
+
+## Login con Google
+
+Serve un client OAuth di Google, che si crea una volta sola con l'account che avrà accesso.
+
+1. Su https://console.cloud.google.com crea un progetto, poi "APIs & Services", "Credentials", "Configure Consent Screen", "Get started". Come "Audience" scegli "External".
+2. "Create OAuth client", tipo "Web application", con questi due indirizzi:
+   - Authorized JavaScript origins: `https://<team>.cloudflareaccess.com`
+   - Authorized redirect URIs: `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback`
+3. Nel pannello Zero Trust: "Integrations", "Identity providers", "Add new identity provider", "Google". Inserisci Client ID e Client secret, salva e premi "Test".
+4. Nell'applicazione della dashboard lascia Google come unico metodo di accesso. La policy "Solo io" resta quella con l'email dell'utente: "External" permette a qualunque account Google di arrivare fino a Cloudflare, ed è la policy a fermarlo.
+
+Guida ufficiale: https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/google/
 
 ## File sul Pi
 

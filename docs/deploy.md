@@ -58,7 +58,10 @@ docker compose up -d
 curl -s localhost:3000/health/live                      # {"ok":true,"version":"<sha>"}
 ```
 
-La dashboard è su `http://<IP-DEL-PI>:3000`, solo dalla rete di casa.
+La dashboard risponde solo dal Pi stesso: si apre attraverso il tunnel, con il login, anche da casa (`docs/accesso-remoto.md`). Senza tunnel ci sono due strade:
+
+- `ssh -N -L 3000:127.0.0.1:3000 pi@<IP-DEL-PI>` dal PC, poi http://localhost:3000;
+- `DASHBOARD_BIND=0.0.0.0` nel `.env`, poi `docker compose up -d app`: la dashboard è su `http://<IP-DEL-PI>:3000` per tutta la rete di casa, **senza login**. Chi è sul WiFi può premere anche i comandi.
 
 ### 4. Aggiornamento automatico
 
