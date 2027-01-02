@@ -476,9 +476,8 @@ const ALARM_REFUSALS: Record<AreasRefusal, [status: number, message: string]> = 
 };
 const GATE_REFUSALS: Record<Exclude<GateOutcome, 'sent'>, [status: number, message: string]> = {
   notConnected: ALARM_REFUSALS.notConnected,
-  busy: ALARM_REFUSALS.busy,
   notAGate: [404, "L'uscita non è il pulsante del cancello (PYRONIX_GATE_OUTPUT)"],
-  tooSoon: [409, 'Il cancello è stato appena azionato: aspetta qualche secondo'],
+  tooSoon: [409, 'Doppio tocco: il cancello ha ricevuto un comando solo'],
 };
 
 function remoteAllowed(req: IncomingMessage, auth: WebDeps['remoteAuth']): boolean {

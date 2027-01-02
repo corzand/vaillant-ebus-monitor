@@ -72,8 +72,12 @@ export function areasOutcome(command: AreasCommand, before: PanelView, after: Pa
 }
 
 const CONFIRM_SEC = 20;
-/** A second press stops a gate that moves: one that follows this soon is a double tap, or a request sent again. */
-const GATE_PAUSE_MS = 10_000;
+/**
+ * A second press stops a gate that moves, and must work at once. Only one that follows this soon is not a person's:
+ * it is a request sent again. The page holds its button for a second; here less, because the network squeezes two
+ * presses together.
+ */
+const GATE_PAUSE_MS = 500;
 
 /** What may be commanded; the rest of the alarm is only shown. */
 export interface AlarmPowers {
@@ -83,7 +87,7 @@ export interface AlarmPowers {
 }
 
 /** What became of a press of the gate's button. The panel does not say whether anything moved. */
-export type GateOutcome = 'sent' | 'notConnected' | 'busy' | 'notAGate' | 'tooSoon';
+export type GateOutcome = 'sent' | 'notConnected' | 'notAGate' | 'tooSoon';
 
 export class AlarmControl {
   private readonly alarm: HomeAlarm;
@@ -110,7 +114,7 @@ export class AlarmControl {
     return result;
   }
 
-  /** Presses the gate's button for a person who is looking at the alarm as it is now. */
+  /** Presses the gate's button for a person who is looking at the alarm as it is now. Waits for no other command. */
   pressGate(output: number): GateOutcome {
     const result = this.gate(output);
     this.log(result === 'sent' ? 'info' : 'warn', 'gate command', { output, result });
@@ -118,7 +122,6 @@ export class AlarmControl {
   }
 
   private gate(output: number): GateOutcome {
-    if (this.busy) return 'busy';
     const panel = this.alarm.livePanel();
     if (!panel) return 'notConnected';
     // One that stays on is not a button: this app would leave it on.

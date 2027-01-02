@@ -140,12 +140,20 @@ describe('alarm commands: on a panel', () => {
     await until(() => !fake.connected, 'then it lets go');
   });
 
-  it("presses the gate's button once, and not again for a double tap", async () => {
+  it("presses the gate's button once for a double tap, and again to stop it", async () => {
     assert.equal(control.pressGate(0), 'sent');
     assert.equal(control.pressGate(0), 'tooSoon');
-    await until(() => commands().length > 0, 'sent');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.deepEqual(commands(), ['310001']);
+    await until(() => control.pressGate(0) === 'sent', 'pressed again');
+    await until(() => commands().length === 2, 'both arrived');
+    assert.deepEqual(commands(), ['310001', '310001']);
+  });
+
+  it('does not make the gate wait for the answer to another command', async () => {
+    fake.trick = 'silent';
+    const areas = control.run(set([0]));
+    assert.equal(control.pressGate(0), 'sent');
+    assert.equal(await areas, 'unconfirmed');
+    assert.deepEqual(commands(), ['2d0100', '310001']);
   });
 
   it('operates no output but the gate, and only if it goes off by itself', async () => {

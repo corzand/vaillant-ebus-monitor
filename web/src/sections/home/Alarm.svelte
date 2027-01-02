@@ -34,7 +34,8 @@
   let sending = $state(false);
   let notice = $state<{ text: string; good: boolean } | null>(null);
 
-  /** The gate's button was pressed and has no answer yet. */
+  /** The gate's button rests this long against a double tap, and never longer: the next press stops the gate. */
+  const HOLD_MS = 1_000;
   let pressing = $state(false);
   let gateNotice = $state<{ text: string; good: boolean } | null>(null);
 
@@ -81,6 +82,7 @@
 
   async function pressGate(output: number): Promise<void> {
     pressing = true;
+    setTimeout(() => (pressing = false), HOLD_MS);
     gateNotice = null;
     try {
       answer = await api<AlarmAnswer>('/api/alarm/gate', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ output }) });
@@ -90,7 +92,6 @@
       const lost = err instanceof TypeError || err instanceof SyntaxError;
       gateNotice = { text: lost ? 'Nessuna risposta, ma il comando può essere partito: controlla il cancello prima di riprovare' : (err as Error).message, good: false };
     }
-    pressing = false;
   }
 
   // A question left open must not come back with the connection, minutes later.
