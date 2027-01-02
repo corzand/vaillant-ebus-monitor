@@ -19,7 +19,7 @@ import { cyclesAnswer } from './cycles.ts';
 import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
 import { overviewAnswer, type OverviewAnswer } from './overview.ts';
 import { isWatchCommand, orLate, runWatchCommand } from './watch-commands.ts';
-import { alarmRows, areaOutcome, askAgainSec, gateOutcome, type AlarmCommand } from './watch-alarm.ts';
+import { alarmRows, areaOutcome, askAgainSec, gateOutcome, WATCH_KEEP_SEC, type AlarmCommand } from './watch-alarm.ts';
 import { lightRows, parseScreenCommand, screenOf, shutterRows, WATCH_SCREENS, type ScreenAnswer, type ScreenCommand, type ScreenRow, type WatchScreen } from './watch-screens.ts';
 import { timeOf, watchAnswer, type CommandOutcome, type WatchAnswer } from './watch.ts';
 import { DHW_DEVICE, plugRows, RADIATOR_DEVICE, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
@@ -527,10 +527,10 @@ async function watchScreen(deps: WebDeps, screen: WatchScreen, outcome?: ScreenA
   if (screen === 'home' || !screens.includes(screen)) return watch(deps);
   const t = nowSec();
   if (screen === 'alarm') {
-    const view = deps.alarm!.look();
+    const view = deps.alarm!.look(WATCH_KEEP_SEC);
     const { powers, gateTs } = deps.alarmControl!;
     const again = askAgainSec(view);
-    return { v: 1, at: timeOf(t), screen, screens, title: 'Allarme', rows: alarmRows(view, powers, gateTs, t), ...(again === null ? {} : { again }), ...(outcome ? { outcome } : {}) };
+    return { v: 1, at: timeOf(t), screen, screens, title: 'Allarme', rows: alarmRows(view, powers, gateTs, t), ...(again === null ? {} : { again }), ...(view.connection === 'connecting' ? { waiting: true } : {}), ...(outcome ? { outcome } : {}) };
   }
   const rows = async (): Promise<ScreenRow[]> =>
     screen === 'lights' ? lightRows(await homeAnswer(deps, deps.lights!.rooms(), HUE_SILENT)) : shutterRows(await homeAnswer(deps, deps.shutters!.list(t), tahomaSilent), t);

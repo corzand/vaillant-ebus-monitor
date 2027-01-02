@@ -45,7 +45,7 @@ export function requestOf(link, command, screen, auto) {
 /** Either a label and its value, or a title with its buttons side by side. @typedef {{ label?: string, value?: string, title?: string, detail?: string, tone: string, button?: Button, buttons?: Button[] }} Row */
 /** @typedef {{ done: boolean, message: string }} Outcome How a command went. */
 /** @typedef {import('./notices.js').Notice} Notice */
-/** `checkSec`: when to look again for a `notice`; absent when this home never asks. `again`: in how many seconds the screen asks by itself. @typedef {{ at: string, rows: Row[], title?: string, screen?: string, screens?: string[], button?: Button, outcome?: Outcome, notice?: Notice, checkSec?: number, again?: number, error?: undefined } | { error: string }} Answer */
+/** `checkSec`: when to look again for a `notice`; absent when this home never asks. `again`: in how many seconds the screen asks by itself; `waiting`: for something slow, whose end is worth a vibration. @typedef {{ at: string, rows: Row[], title?: string, screen?: string, screens?: string[], button?: Button, outcome?: Outcome, notice?: Notice, checkSec?: number, again?: number, waiting?: boolean, error?: undefined } | { error: string }} Answer */
 
 /**
  * What the watch gets of the server's response: its rows, or one line that says what to do.
@@ -66,7 +66,7 @@ export function answerOf(res) {
       return { error: 'Accesso rifiutato: controlla il codice sul telefono' }
     }
   }
-  const data = /** @type {{ v?: unknown, at?: unknown, rows?: unknown, title?: string, screen?: string, screens?: string[], button?: Button, outcome?: Outcome, notice?: Notice, checkSec?: number, again?: number } | null | undefined} */ (body)
+  const data = /** @type {{ v?: unknown, at?: unknown, rows?: unknown, title?: string, screen?: string, screens?: string[], button?: Button, outcome?: Outcome, notice?: Notice, checkSec?: number, again?: number, waiting?: boolean } | null | undefined} */ (body)
   if (!data || !Array.isArray(data.rows)) return { error: 'Risposta non valida' }
   if (data.v !== 1) return { error: "Aggiorna l'app dell'orologio" }
   /** @type {Answer} */
@@ -79,5 +79,6 @@ export function answerOf(res) {
   if (data.notice) answer.notice = data.notice
   if (data.checkSec !== undefined) answer.checkSec = data.checkSec
   if (data.again !== undefined) answer.again = data.again
+  if (data.waiting) answer.waiting = true
   return answer
 }

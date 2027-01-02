@@ -45,7 +45,9 @@ export class HomeAlarm {
   private panel: PanelView | null = null;
   private readTs: UnixSeconds | null = null;
   private pressedTs = -Infinity;
-  private lookedTs = -Infinity;
+  /** Until when somebody is taken to be looking. */
+  private lookedUntil = -Infinity;
+  private openedMs = 0;
   private refusedTs = -Infinity;
   private tries = 0;
   private retry: NodeJS.Timeout | null = null;
@@ -59,9 +61,9 @@ export class HomeAlarm {
     this.times = { ...TIMES, ...times };
   }
 
-  /** What is known; while connected, also a sign that somebody is looking. */
-  look(): AlarmView {
-    this.lookedTs = now();
+  /** What is known; also a sign that somebody is looking, and will be for `forSec`: a watch whose screen goes dark comes back. */
+  look(forSec = 0): AlarmView {
+    this.lookedUntil = Math.max(this.lookedUntil, now() + Math.max(forSec, this.times.lookSec));
     if (this.live) this.readTs = now();
     return { connection: this.live ? 'live' : this.link || this.retry ? 'connecting' : 'off', failure: this.failure, panel: this.panel, readTs: this.readTs };
   }
@@ -120,10 +122,11 @@ export class HomeAlarm {
 
   private open(): void {
     this.tries += 1;
+    this.openedMs = Date.now();
     this.watch ??= setInterval(() => this.check(), 1000).unref();
     this.link = new PanelLink(this.config, {
       update: (panel) => {
-        if (!this.live) this.log('info', 'alarm panel connected', { firmware: panel.firmware, areas: panel.areas.length, inputs: panel.inputs.length, outputs: panel.outputs.length });
+        if (!this.live) this.log('info', 'alarm panel connected', { firmware: panel.firmware, areas: panel.areas.length, inputs: panel.inputs.length, outputs: panel.outputs.length, sec: Math.round((Date.now() - this.openedMs) / 1000) });
         this.live = true;
         this.failure = null;
         this.tries = 0;
@@ -154,7 +157,7 @@ export class HomeAlarm {
 
   /** Somebody is looking, or a command has not had its answer. */
   private wanted(): boolean {
-    return this.waiting !== null || (now() - this.lookedTs < this.times.lookSec && now() - this.pressedTs < this.times.liveSec);
+    return this.waiting !== null || (now() < this.lookedUntil && now() - this.pressedTs < this.times.liveSec);
   }
 
   private check(): void {

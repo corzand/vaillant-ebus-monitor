@@ -1,9 +1,10 @@
 import { queryPermission, requestPermission } from '@zos/app'
 import { getAllAppServices, start, stop } from '@zos/app-service'
 import { getDeviceInfo, SCREEN_SHAPE_ROUND } from '@zos/device'
-import { resetPageBrightTime, setPageBrightTime } from '@zos/display'
+import { pauseDropWristScreenOff, resetDropWristScreenOff, resetPageBrightTime, setPageBrightTime } from '@zos/display'
 import { GESTURE_LEFT, GESTURE_RIGHT, offGesture, onGesture } from '@zos/interaction'
 import { scrollTo } from '@zos/page'
+import { Vibrator, VIBRATOR_SCENE_NOTIFICATION } from '@zos/sensor'
 import { localStorage } from '@zos/storage'
 import { clearTimeout, setTimeout } from '@zos/timer'
 import * as ui from '@zos/ui'
@@ -13,32 +14,62 @@ import { hangUp, request } from '../shared/request'
 /** A confirmation takes no touch before this: the second of a double one would give the command. */
 const CONFIRM_AFTER_MS = 700
 const HOME = 'home'
+/** The screen that takes some twenty seconds to open. */
+const ALARM = 'alarm'
 /** Until the first answer of a screen brings its own. */
 const TITLES = { lights: 'Luci', shutters: 'Persiane', alarm: 'Allarme' }
 /** A screen that asks by itself stops this long after the last touch: nobody may be looking. */
 const LOOKING_MS = 90000
+/** How long the screen stays lit after a touch. */
+const LIT_MS = 60000
+/** Who comes back to the app within this finds the alarm again: the watch closes an app soon after going dark. */
+const BACK_MS = 180000
 /** The service that shows home's questions with the app closed, and what the watch asks the user for it. */
 const NOTICES = 'app-service/notices'
 const PERMISSIONS = ['device:os.bg_service', 'device:os.notification']
 const GRANTED = 2
 
 const noticesRun = () => getAllAppServices().some((file) => file.includes('notices'))
-/** Whether the user wants them. Without the watch's storage the page works all the same. */
+/** Without the watch's storage the page works all the same. */
+const stored = {
+  read(key) {
+    try {
+      return localStorage.getItem(key)
+    } catch {
+      return undefined
+    }
+  },
+  write(key, value) {
+    try {
+      localStorage.setItem(key, value)
+    } catch {
+      // Lost: the new start of the notices after the watch was switched off, and the way back to the alarm.
+    }
+  },
+}
+/** Whether the user wants the notices. */
 const wanted = {
-  read() {
-    try {
-      return localStorage.getItem('notices') === 'on'
-    } catch {
-      return false
-    }
-  },
-  write(on) {
-    try {
-      localStorage.setItem('notices', on ? 'on' : 'off')
-    } catch {
-      // Only the new start after the watch was switched off is lost.
-    }
-  },
+  read: () => stored.read('notices') === 'on',
+  write: (on) => stored.write('notices', on ? 'on' : 'off'),
+}
+
+/** The alarm's screen, if it was the last one a moment ago; null otherwise. */
+function screenToGoBackTo() {
+  try {
+    const back = JSON.parse(stored.read('back') || 'null')
+    return back && Date.now() - back.at < BACK_MS && back.screens.includes(ALARM) ? back : null
+  } catch {
+    return null
+  }
+}
+
+/** The wrist may be down: what was slow is over, well or not. */
+function buzz() {
+  try {
+    new Vibrator().start({ mode: VIBRATOR_SCENE_NOTIFICATION })
+  } catch {
+    // The screen says it too.
+  }
 }
 
 const measure = (text, size, width) => ui.getTextLayout(text, { text_size: size, text_width: width, wrapped: 1 }).height
@@ -82,14 +113,16 @@ Page({
     // `homes`: the last answer for each screen; `turn`: which request is the latest, and was for a
     // screen; `pending`: the quick commands on their way, by screen; `again`: the timer of a screen that asks by
     // itself, and `touchedAt`: the last sign of a person.
-    Object.assign(this.state, { again: null, touchedAt: Date.now(), widgets: [], screen: HOME, screens: [HOME], homes: {}, turn: 0, shown: {}, pending: {}, message: '', tone: 'warn', asking: null, askedAt: 0, sending: null, reading: {}, gone: false })
+    const back = screenToGoBackTo()
+    Object.assign(this.state, { again: null, touchedAt: Date.now(), widgets: [], screen: back ? ALARM : HOME, screens: back ? back.screens : [HOME], homes: {}, turn: 0, shown: {}, pending: {}, message: '', tone: 'warn', asking: null, askedAt: 0, sending: null, reading: {}, gone: false })
   },
 
   build() {
-    setPageBrightTime({ brightTime: 60000 })
+    setPageBrightTime({ brightTime: LIT_MS })
     const { width, height, screenShape } = getDeviceInfo()
     this.state.size = { width, height, round: screenShape === SCREEN_SHAPE_ROUND }
     onGesture({ callback: (gesture) => this.swipe(gesture) })
+    if (this.state.screen === ALARM) this.touched()
     this.refresh()
   },
 
@@ -107,8 +140,22 @@ Page({
     widgets.forEach((w) => ui.deleteWidget(w))
   },
 
-  press({ press, button }) {
+  /** A person is here. The alarm stays lit also with the wrist down, and is found again by who comes back soon. */
+  touched() {
+    const { screen, screens } = this.state
     this.state.touchedAt = Date.now()
+    if (screen === ALARM) {
+      setPageBrightTime({ brightTime: LIT_MS })
+      pauseDropWristScreenOff({ duration: LIT_MS })
+      stored.write('back', JSON.stringify({ screens, at: Date.now() }))
+    } else if (stored.read('back')) {
+      resetDropWristScreenOff()
+      stored.write('back', '')
+    }
+  },
+
+  press({ press, button }) {
+    this.touched()
     if (this.state.sending) return
     if (press === 'command' && button.quick) this.quick(button)
     else if (press === 'confirm' || press === 'cancel') {
@@ -131,6 +178,7 @@ Page({
     if (at < 0) return false
     if (at < screens.length) {
       Object.assign(this.state, { screen: screens[at], message: '' })
+      this.touched()
       this.lookAgain()
       scrollTo({ y: 0 })
       // What was read before stays in sight meanwhile.
@@ -272,6 +320,7 @@ Page({
     const { state } = this
     // The page may have been closed meanwhile.
     if (state.gone) return
+    if (state.screen === screen && state.homes[screen]?.waiting && !answer.error && !answer.waiting) buzz()
     if (!answer.error && !(turn < state.shown[screen])) {
       // An answer that took longer than a later one is old news.
       state.shown[screen] = turn
@@ -293,5 +342,6 @@ Page({
     hangUp()
     offGesture()
     resetPageBrightTime()
+    resetDropWristScreenOff()
   },
 })
