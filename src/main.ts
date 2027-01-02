@@ -32,6 +32,7 @@ import { OutletGuard } from './control/outlet-guard.ts';
 import { HomeLights } from './control/lights.ts';
 import { RadiatorController } from './control/radiator.ts';
 import { AlarmControl } from './control/alarm.ts';
+import { VoiceControl } from './control/voice.ts';
 import { HomeShutters } from './control/shutters.ts';
 import { HomeAlarm } from './pyronix/alarm.ts';
 import { TahomaWatch } from './tahoma/watch.ts';
@@ -133,6 +134,8 @@ const shutters = config.tahoma ? new HomeShutters(db, config.tahoma, config.shut
 const alarm = config.pyronix ? new HomeAlarm(config.pyronix, log) : undefined;
 const alarmPowers = { areas: config.alarmAreasControl, gate: config.alarmGateOutput };
 const alarmControl = alarm && (alarmPowers.areas || alarmPowers.gate !== null) ? new AlarmControl(alarm, alarmPowers, log) : undefined;
+// The gate and one area also by voice, with VOICE_TOKEN: asked by the bridge of voice/, a process of its own.
+const voice = alarm && alarmControl && config.voice ? { token: config.voice.token, control: new VoiceControl({ alarm, control: alarmControl, powers: { gate: config.voice.gate, area: config.voice.area }, notifier, log }) } : undefined;
 
 const jobs = new Jobs({
   db,
@@ -211,6 +214,7 @@ const server = createWebServer({
   ...(shutters ? { shutters } : {}),
   ...(alarm ? { alarm, alarmWithoutLogin: isFakePyronix(config.pyronix!.url), alarmOnWatch: config.alarmOnWatch } : {}),
   ...(alarmControl ? { alarmControl } : {}),
+  ...(voice ? { voice } : {}),
   ...(away ? { away } : {}),
   ...(question ? { question } : {}),
 });
@@ -252,6 +256,7 @@ server.listen(config.httpPort, () =>
     lights: lights ? (lights.control ? 'hue, control on' : 'hue, shown only') : 'off',
     shutters: shutters ? (shutters.control ? 'tahoma, control on' : 'tahoma, listed only') : 'off',
     alarm: alarm ? `pyronix, ${alarmControl ? `commands: ${[alarmPowers.areas && 'areas', alarmPowers.gate !== null && 'gate'].filter(Boolean).join('+')}${config.alarmOnWatch ? ', also from the watch' : ''}` : 'read only'}` : 'off',
+    voice: config.voice ? [config.voice.gate && 'gate', config.voice.area !== null && `area ${config.voice.area}`].filter(Boolean).join('+') : 'off',
     awaySwitch: away ? `outlet ${config.strip!.awayOutlet}` : 'none',
     presenceQuestion: Boolean(question),
     recirc: config.recirc ? `probe ${config.recirc.probeTopic}${config.recirc.hue ? ', motion from hue' : ''}${recircControl ? `, control ${recircControl.getSettings().enabled ? 'on' : 'off in the dashboard'}` : ''}` : 'off',

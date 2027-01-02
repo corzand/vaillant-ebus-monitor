@@ -2,6 +2,9 @@
 .github
 node_modules
 web/node_modules
+voice/node_modules
+voice/dist
+voice/test
 data
 web/dist
 coverage

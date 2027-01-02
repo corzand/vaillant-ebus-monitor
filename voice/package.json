@@ -1,0 +1,23 @@
+{
+  "name": "pdc-voice",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A Matter bridge for the voice assistants of the home: a few switches that ask the app for a command, and two sensors that say how it went",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc -p tsconfig.json",
+    "test": "npm run build && node --disable-warning=ExperimentalWarning --test --test-timeout=60000 \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@matter/main": "0.18.2"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "esbuild": "0.27.1",
+    "typescript": "7.0.2"
+  }
+}

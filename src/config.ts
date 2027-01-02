@@ -140,6 +140,11 @@ export interface Config {
    */
   alarmOnWatch: boolean;
   /**
+   * VOICE_TOKEN: what a voice assistant may ask of the alarm panel, through the bridge in voice/ and with this secret
+   * (src/control/voice.ts): the gate with VOICE_GATE=on, one area with VOICE_AREA. Unset = nothing.
+   */
+  voice: { token: string; gate: boolean; area: number | null } | undefined;
+  /**
    * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
    * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
    * Unset = not recognised.
@@ -220,6 +225,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     alarmAreasControl: alarmAreasControl(env),
     alarmGateOutput: alarmGateOutput(env),
     alarmOnWatch: alarmOnWatch(env),
+    voice: voiceConfig(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
     resident: residentConfig(env),
@@ -476,6 +482,23 @@ function alarmOnWatch(env: NodeJS.ProcessEnv): boolean {
   if (env['PYRONIX_WATCH'] !== 'on') return false;
   if (!alarmAreasControl(env) && alarmGateOutput(env) === null) throw new Error('PYRONIX_WATCH=on needs PYRONIX_AREAS_CONTROL or PYRONIX_GATE_OUTPUT: the watch shows only what it can command');
   return true;
+}
+
+function voiceConfig(env: NodeJS.ProcessEnv): Config['voice'] {
+  const token = env['VOICE_TOKEN'];
+  const gate = env['VOICE_GATE'] === 'on';
+  const area = env['VOICE_AREA'] ? Number(env['VOICE_AREA']) : null;
+  if (!token) {
+    if (gate || area !== null) throw new Error('VOICE_GATE and VOICE_AREA need VOICE_TOKEN');
+    return undefined;
+  }
+  // It opens the gate: not a word somebody might guess.
+  if (!/^[\w-]{32,}$/.test(token)) throw new Error('VOICE_TOKEN: expected at least 32 letters and digits');
+  if (!gate && area === null) throw new Error('VOICE_TOKEN needs VOICE_GATE=on or VOICE_AREA: nothing else can be asked by voice');
+  if (gate && alarmGateOutput(env) === null) throw new Error('VOICE_GATE=on needs PYRONIX_GATE_OUTPUT');
+  if (area !== null && (!Number.isInteger(area) || area < 0 || area > 255)) throw new Error(`VOICE_AREA: expected the number of an area, 0 to 255, got "${env['VOICE_AREA']}"`);
+  if (area !== null && !alarmAreasControl(env)) throw new Error('VOICE_AREA needs PYRONIX_AREAS_CONTROL=on');
+  return { token, gate, area };
 }
 
 function alarmGateOutput(env: NodeJS.ProcessEnv): number | null {

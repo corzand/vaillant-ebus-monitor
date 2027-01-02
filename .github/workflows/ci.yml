@@ -21,11 +21,14 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             web/package-lock.json
+            voice/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm ci --prefix web --no-audit --no-fund
+      - run: npm ci --prefix voice --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
       - run: npm run build:web
+      - run: npm --prefix voice test
 
   # Only after the tests pass, and only for main: this is what the Pi deploys.
   image:

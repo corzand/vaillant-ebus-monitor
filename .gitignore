@@ -17,6 +17,7 @@ node_modules/
 coverage/
 web/dist/
 watch/dist/
+voice/dist/
 
 # Passive RS485 captures (tools/rs485/capture.ps1)
 rs485-capture-*/

@@ -30,6 +30,8 @@ for _ in $(seq 1 24); do
   if curl -fsS --max-time 4 http://127.0.0.1:3000/health/live >/dev/null; then
     log "deploy ok"
     rm -f "$BAD_FILE"
+    # The same image, in its own container: only where it is in use.
+    if [ -n "$(docker ps -q --filter name='^pdc-voice$')" ]; then docker compose --profile voice up -d voice; fi
     exit 0
   fi
 done

@@ -4,7 +4,7 @@ import type { HomeAlarm } from '../pyronix/alarm.ts';
 import type { AlarmArea, AreaState, PanelView } from '../pyronix/documents.ts';
 
 /**
- * The alarm's areas, set and unset from the dashboard and the watch (PYRONIX_AREAS_CONTROL=on), one or several together, and the
+ * The alarm's areas, set and unset from the dashboard, the watch and a voice assistant (PYRONIX_AREAS_CONTROL=on), one or several together, and the
  * gate's button, which is an output of the panel (PYRONIX_GATE_OUTPUT). Only when a person asks: nothing here runs
  * by itself, and a command is never sent twice. This is the only code that makes commands for the panel, and only
  * those of `areasPayload` and `gatePayload`.
@@ -91,7 +91,7 @@ export interface AlarmPowers {
 export type GateOutcome = 'sent' | 'notConnected' | 'notAGate' | 'tooSoon';
 
 /** Where the person was, for the log. */
-export type CommandSource = 'dashboard' | 'watch';
+export type CommandSource = 'dashboard' | 'watch' | 'voice';
 
 export class AlarmControl {
   private readonly alarm: HomeAlarm;
