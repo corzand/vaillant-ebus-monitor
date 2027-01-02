@@ -1,13 +1,19 @@
 # syntax=docker/dockerfile:1
 # pdc-monitor image for the Raspberry Pi (linux/arm64). Built by CI and published on GHCR.
 
-# --- build: dashboard bundle (needs the dev dependencies) ---------------------------------
+# --- build: dashboard and voice bundles (need the dev dependencies) ---------------------------------
 FROM node:24-slim AS build
 # The dashboard is its own package (Svelte, esbuild): only its built files go into the image.
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web ./
+RUN npm run build
+# The bridge for the voice assistants, one file with its library in it (voice/build.mjs).
+WORKDIR /app/voice
+COPY voice/package.json voice/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY voice ./
 RUN npm run build
 
 # --- runtime: Node runs the TypeScript sources directly (type stripping), no build step ---
@@ -24,6 +30,8 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY catalog.ts ./
 COPY src ./src
 COPY --from=build /app/web/dist ./web/dist
+# Run by a container of its own (deploy/compose.yml, voice).
+COPY --from=build /app/voice/dist/ ./voice/
 RUN mkdir -p /data && chown node:node /data
 USER node
 EXPOSE 3000

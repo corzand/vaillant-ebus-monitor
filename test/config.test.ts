@@ -218,6 +218,19 @@ describe('pyronix', () => {
     assert.throws(() => loadConfig({ ...env, PYRONIX_WATCH: 'on' }), /needs PYRONIX_AREAS_CONTROL or PYRONIX_GATE_OUTPUT/);
   });
 
+  it('takes commands by voice only with a long secret, and only for what the alarm may do', () => {
+    const on = { ...env, PYRONIX_AREAS_CONTROL: 'on', PYRONIX_GATE_OUTPUT: '0', VOICE_TOKEN: 'x'.repeat(32) };
+    assert.equal(loadConfig(env).voice, undefined);
+    assert.deepEqual(loadConfig({ ...on, VOICE_GATE: 'on', VOICE_AREA: '2' }).voice, { token: 'x'.repeat(32), gate: true, area: 2 });
+    assert.deepEqual(loadConfig({ ...on, VOICE_AREA: '0' }).voice, { token: 'x'.repeat(32), gate: false, area: 0 });
+    assert.throws(() => loadConfig(on), /needs VOICE_GATE=on or VOICE_AREA/);
+    assert.throws(() => loadConfig({ ...on, VOICE_TOKEN: 'short', VOICE_GATE: 'on' }), (e: Error) => /at least 32/.test(e.message) && !e.message.includes('short'));
+    assert.throws(() => loadConfig({ ...on, VOICE_TOKEN: '', VOICE_AREA: '2' }), /need VOICE_TOKEN/);
+    assert.throws(() => loadConfig({ ...on, VOICE_AREA: 'notte' }), /VOICE_AREA: expected/);
+    assert.throws(() => loadConfig({ ...on, PYRONIX_GATE_OUTPUT: '', VOICE_GATE: 'on' }), /needs PYRONIX_GATE_OUTPUT/);
+    assert.throws(() => loadConfig({ ...on, PYRONIX_AREAS_CONTROL: '', VOICE_AREA: '2' }), /needs PYRONIX_AREAS_CONTROL/);
+  });
+
   it('sends the credentials to PyronixCloud only, and never writes them in an error', () => {
     assert.equal(loadConfig({ ...env, ACCESS_AUD: '', PYRONIX_URL: 'ws://127.0.0.1:8093' }).pyronix!.url, 'ws://127.0.0.1:8093');
     assert.throws(() => loadConfig({ ...env, PYRONIX_URL: 'ws://127.0.0.1:8093.example.org' }), /only for a fake cloud/);

@@ -49,7 +49,7 @@ describe('watch answer', () => {
   });
 
   it('takes when a screen asks again by itself, and asks without passing for a person', () => {
-    assert.deepEqual(answerOf({ status: 200, body: { ...body, again: 4 } }), { at: '15:07', rows: body.rows, again: 4 });
+    assert.deepEqual(answerOf({ status: 200, body: { ...body, again: 4, waiting: true } }), { at: '15:07', rows: body.rows, again: 4, waiting: true });
     const link = parseLink(`https://pdc.example.org 0123abc.access ${'s'.repeat(24)}`)!;
     assert.deepEqual([requestOf(link, undefined, 'alarm').url, requestOf(link, undefined, 'alarm', true).url], ['https://pdc.example.org/api/watch?screen=alarm', 'https://pdc.example.org/api/watch?screen=alarm&auto=1']);
   });

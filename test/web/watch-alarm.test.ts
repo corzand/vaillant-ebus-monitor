@@ -104,7 +104,7 @@ describe('watch alarm: rows', () => {
 
   it('has a row for the connection where there is no gate', () => {
     const none = { areas: true, gate: null };
-    assert.deepEqual(rowsOf({ connection: 'connecting', failure: null, panel: null, readTs: null }, none), [{ title: 'Centrale', detail: 'mi collego alla centrale…', tone: 'off' }]);
+    assert.deepEqual(rowsOf({ connection: 'connecting', failure: null, panel: null, readTs: null }, none), [{ title: 'Centrale', detail: 'mi collego, poi vibro…', tone: 'off' }]);
     assert.equal(rowsOf(live(panel([area(0, 'Casa', 'unset')])), none)[0]!.title, 'Casa');
     assert.equal(rowsOf(live(panel([], { outputs: [{ id: 0, name: 'Luce', pulseSec: null }] }))).some((r) => r.title === 'Luce'), false, 'an output that stays on is no button');
   });
@@ -193,8 +193,10 @@ describe('watch alarm API', () => {
     assert.equal((await read(`${url}?screen=alarm&auto=1`)).again, undefined);
     assert.equal(alarm.look().connection, 'off');
     const first = await read(`${url}?screen=alarm`);
-    assert.deepEqual([first.screen, first.title, first.again, first.rows.length], ['alarm', 'Allarme', 2, 1]);
-    assert.deepEqual((await connected(url)).rows.map((r: any) => r.title), ['Cancello', 'Casa', 'Garage', 'Sensori', 'Esclusi dall’allarme']);
+    assert.deepEqual([first.screen, first.title, first.again, first.waiting, first.rows.length], ['alarm', 'Allarme', 2, true, 1]);
+    const ready = await connected(url);
+    assert.equal(ready.waiting, undefined);
+    assert.deepEqual(ready.rows.map((r: any) => r.title), ['Cancello', 'Casa', 'Garage', 'Sensori', 'Esclusi dall’allarme']);
   });
 
   it('does not insist when the phone is connected to the panel', async () => {

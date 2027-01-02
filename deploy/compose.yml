@@ -58,6 +58,31 @@ services:
       driver: json-file
       options: { max-size: 10m, max-file: "3" }
 
+  # The gate and one area of the alarm by voice (docs/voce.md): a Matter bridge that asks the app. Started on its
+  # own, with VOICE_TOKEN in .env: docker compose --profile voice up -d voice
+  voice:
+    image: ghcr.io/OWNER/vaillant-ebus-monitor:latest
+    container_name: pdc-voice
+    restart: unless-stopped
+    profiles: [voice]
+    # Host network: the assistants find it with multicast and talk to it on port 5540. It reaches the app on localhost.
+    network_mode: host
+    command: ["node", "--disable-warning=ExperimentalWarning", "voice/voice.mjs"]
+    # Of .env only what it needs: no password of the alarm.
+    environment:
+      VOICE_TOKEN: ${VOICE_TOKEN:-}
+      VOICE_INTERFACE: ${VOICE_INTERFACE:-}
+      VOICE_STORAGE: /voice
+      TZ: Europe/Rome
+    volumes:
+      # Who it is paired with: without it, it must be paired again.
+      - ./voice:/voice
+    healthcheck:
+      disable: true
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "2" }
+
 networks:
   ebus:
     external: true

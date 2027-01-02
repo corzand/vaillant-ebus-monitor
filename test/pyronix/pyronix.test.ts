@@ -122,16 +122,25 @@ describe('pyronix: the alarm', () => {
     a.connect();
     await until(() => fake.connected, 'connected');
     await until(() => !fake.connected && fake.goodbyes === 1, 'closed by itself');
+    const c = make({ lookSec: 1 });
+    c.connect();
+    await until(() => fake.connected, 'connected');
+    c.look(60);
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    assert.ok(fake.connected, 'kept for who will be back');
+    c.close();
+    await until(() => !fake.connected, 'closed');
+    fake.goodbyes = 1;
     const b = make({ liveSec: 1 });
     b.connect();
     await seen(b, () => !fake.connected && fake.goodbyes === 2, 'closed with the page still open');
   });
 
   it('tries the connection again when the cloud does not hear the panel or drops it', async () => {
-    fake.refusals.push('n', 'n');
+    fake.refusals.push('n', '?', 'n');
     const a = make();
     a.connect();
-    await seen(a, (v) => v.connection === 'live', 'live at the third try');
+    await seen(a, (v) => v.connection === 'live', 'live at the fourth try');
     fake.drop();
     await seen(a, (v) => v.connection !== 'live', 'dropped');
     assert.equal((await seen(a, (v) => v.connection === 'live', 'live again')).failure, null);

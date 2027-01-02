@@ -53,10 +53,11 @@ Questi comandi partono con un tocco, senza conferma, e la schermata resta dov'è
 
 **Allarme e cancello** ([`src/web/watch-alarm.ts`](../src/web/watch-alarm.ts)) sono l'ultima scheda. Compare solo con `PYRONIX_WATCH=on`, e comanda solo ciò che può comandare la dashboard (`PYRONIX_AREAS_CONTROL`, `PYRONIX_GATE_OUTPUT`), con gli stessi controlli ([`src/control/alarm.ts`](../src/control/alarm.ts)):
 
-- **arrivare alla scheda collega la centrale**, e serve una ventina di secondi. Finché è collegata l'app Pyronix sul telefono resta fuori: per questo la scheda è l'ultima, e dalle altre la centrale non viene mai chiamata;
+- **arrivare alla scheda collega la centrale**, e serve una ventina di secondi, quasi tutti ad aspettare che la centrale si faccia viva con il suo cloud. Intanto lo schermo resta acceso anche con il braccio abbassato, e quando è pronta l'orologio vibra. Finché è collegata l'app Pyronix sul telefono resta fuori: per questo la scheda è l'ultima, e dalle altre la centrale non viene mai chiamata;
 - **«Aziona»** è il pulsante del cancello. Parte con un tocco, senza conferma, e come sul telecomando la seconda pressione lo ferma: per un secondo il pulsante non risponde, contro i doppi tocchi, poi è di nuovo pronto anche se la risposta alla prima non è arrivata. Resta sempre nello stesso punto dello schermo;
 - **aree**: «Inserisci» e «Disinserisci», una alla volta e con una domanda. Se qualcosa è aperto la riga dice che cosa, e il pulsante diventa «Inserisci lo stesso», che lo esclude dall'allarme. Disinserire non chiede il codice;
-- la scheda si aggiorna da sola ogni 4 secondi, così si vede quando un'area passa da «inserimento in corso» a «inserita». Smette dopo un minuto e mezzo senza tocchi, e poco dopo la centrale si scollega;
+- la scheda si aggiorna da sola ogni 4 secondi, così si vede quando un'area passa da «inserimento in corso» a «inserita». Smette dopo un minuto e mezzo senza tocchi;
+- dall'ultimo aggiornamento la centrale resta collegata per altri **due minuti**, anche con lo schermo spento, e al massimo cinque dall'ultima pressione: chi riapre l'app entro tre minuti ritrova questa scheda, di solito già pronta;
 - quando non è in diretta non mostra lo stato delle aree: un dato vecchio passerebbe per quello di adesso. Se l'app Pyronix occupa la centrale lo dice, e riprova solo quando premi «Aggiorna»;
 - un comando dato a centrale scollegata non parte, nemmeno dopo: l'app si ricollega e chiede di ripremere.
 

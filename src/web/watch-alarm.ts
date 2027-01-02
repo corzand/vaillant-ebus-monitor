@@ -22,6 +22,12 @@ export function parseAlarmCommand(text: string): AlarmCommand | null {
   return areas && { areas };
 }
 
+/**
+ * After the watch's last look the connection is kept this long: some twenty seconds go into making one, a watch goes
+ * dark in less, and whoever raises the wrist again must not start over. Meanwhile the phone's app stays out.
+ */
+export const WATCH_KEEP_SEC = 120;
+
 /** The screen asks again by itself after this long: soon while connecting, and to follow what happens while live. */
 export const askAgainSec = ({ connection }: AlarmView): number | null => (connection === 'connecting' ? 2 : connection === 'live' ? 4 : null);
 
@@ -91,7 +97,7 @@ const GATE_HOLD_MS = 1000;
  */
 export function alarmRows({ connection, failure, panel }: AlarmView, powers: AlarmPowers, gateTs: UnixSeconds | null, now: UnixSeconds): ScreenRow[] {
   const live = connection === 'live' && panel !== null;
-  const status = live ? null : connection !== 'off' ? 'mi collego alla centrale…' : failure ? FAILURES[failure] : 'scollegata: premi Aggiorna';
+  const status = live ? null : connection !== 'off' ? 'mi collego, poi vibro…' : failure ? FAILURES[failure] : 'scollegata: premi Aggiorna';
   const output = panel?.outputs.find((o) => o.id === powers.gate);
   const rows: ScreenRow[] = [];
   if (powers.gate !== null && (output ? output.pulseSec !== null : !live)) {

@@ -19,7 +19,7 @@
     "inventory": "node --disable-warning=ExperimentalWarning src/inventory.ts",
     "rs485:analyze": "node --disable-warning=ExperimentalWarning tools/rs485/analyze.ts",
     "build:web": "npm --prefix web run build",
-    "typecheck": "tsc && npm --prefix web run check",
+    "typecheck": "tsc && npm --prefix web run check && npm --prefix voice run check",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/**/*.test.ts\"",
     "test:coverage": "node --disable-warning=ExperimentalWarning --test --experimental-test-coverage \"test/**/*.test.ts\""
   },

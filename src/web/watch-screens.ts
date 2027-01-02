@@ -63,6 +63,8 @@ export interface ScreenAnswer {
   rows: ScreenRow[];
   /** In how many seconds to ask again, by itself and only while somebody is looking; absent: when the user asks. */
   again?: number;
+  /** Something is on its way that takes a while: the watch stays lit until an answer without this, and then vibrates. */
+  waiting?: true;
   /** After a command; the message is empty when all went well, for the row says it. */
   outcome?: { done: boolean; message: string };
 }

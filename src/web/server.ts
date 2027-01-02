@@ -19,7 +19,7 @@ import { cyclesAnswer } from './cycles.ts';
 import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
 import { overviewAnswer, type OverviewAnswer } from './overview.ts';
 import { isWatchCommand, orLate, runWatchCommand } from './watch-commands.ts';
-import { alarmRows, areaOutcome, askAgainSec, gateOutcome, type AlarmCommand } from './watch-alarm.ts';
+import { alarmRows, areaOutcome, askAgainSec, gateOutcome, WATCH_KEEP_SEC, type AlarmCommand } from './watch-alarm.ts';
 import { lightRows, parseScreenCommand, screenOf, shutterRows, WATCH_SCREENS, type ScreenAnswer, type ScreenCommand, type ScreenRow, type WatchScreen } from './watch-screens.ts';
 import { timeOf, watchAnswer, type CommandOutcome, type WatchAnswer } from './watch.ts';
 import { DHW_DEVICE, plugRows, RADIATOR_DEVICE, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
@@ -38,6 +38,7 @@ import { TahomaError } from '../tahoma/client.ts';
 import type { AlarmView, HomeAlarm } from '../pyronix/alarm.ts';
 import type { RecircController } from '../control/recirc.ts';
 import type { AwaySwitch } from '../control/away.ts';
+import { isVoiceCommand, type VoiceControl } from '../control/voice.ts';
 import type { PresenceQuestion } from '../control/presence-question.ts';
 import * as radiatorSettings from '../radiator/settings.ts';
 import { DEFAULT_SETTINGS, LIMITS, rulesOf, validateSettings } from '../recirc/settings.ts';
@@ -98,6 +99,8 @@ export interface WebDeps {
   alarmControl?: AlarmControl;
   /** The watch's own token opens the alarm's screen and commands too (PYRONIX_WATCH=on). */
   alarmOnWatch?: boolean;
+  /** The bridge for the voice assistants (voice/), which knows the secret and is on this computer. */
+  voice?: { token: string; control: VoiceControl };
   /** Only for the fake alarm of `npm run dev`. */
   alarmWithoutLogin?: boolean;
 }
@@ -372,6 +375,16 @@ export function createWebServer(deps: WebDeps): Server {
       if (outcome !== 'sent') throw new HttpError(...GATE_REFUSALS[outcome]);
       return alarmAnswer(alarm.look(), deps);
     },
+    // What can be asked by voice, and a command said aloud: answered when it is known how it ended, which may take
+    // minutes. Only for the bridge (voice/).
+    'GET /api/voice': (req) => voiceOf(req, deps).powers,
+    'POST /api/voice': async (req) => {
+      const control = voiceOf(req, deps);
+      const { command } = ((await readCommand(req)) ?? {}) as { command?: unknown };
+      if (!isVoiceCommand(command)) throw new HttpError(400, 'Comando sconosciuto');
+      if (!control.may(command)) throw new HttpError(404, 'Comando a voce non attivo');
+      return { result: await control.run(command) };
+    },
     // The recirculation routine: its settings and state, for the dashboard.
     'GET /api/recirc': () => {
       const control = deps.recircControl;
@@ -473,6 +486,13 @@ async function accessAllowed(req: IncomingMessage, access: WebDeps['access']): P
   return token !== undefined && (await access!.verify(token)) !== null;
 }
 
+/** The voice commands, for who has the secret and does not come through the tunnel; to anybody else they do not exist. */
+function voiceOf(req: IncomingMessage, { voice }: WebDeps): VoiceControl {
+  const given = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+  if (!voice || isRemote(req) || given === undefined || !sameSecret(given, voice.token)) throw new HttpError(404, 'Non trovato');
+  return voice.control;
+}
+
 /** The alarm wants the login of Cloudflare Access wherever the request comes from. */
 const alarmAllowed = async (req: IncomingMessage, deps: WebDeps): Promise<boolean> => deps.alarmWithoutLogin === true || (await accessAllowed(req, deps.access));
 
@@ -527,10 +547,10 @@ async function watchScreen(deps: WebDeps, screen: WatchScreen, outcome?: ScreenA
   if (screen === 'home' || !screens.includes(screen)) return watch(deps);
   const t = nowSec();
   if (screen === 'alarm') {
-    const view = deps.alarm!.look();
+    const view = deps.alarm!.look(WATCH_KEEP_SEC);
     const { powers, gateTs } = deps.alarmControl!;
     const again = askAgainSec(view);
-    return { v: 1, at: timeOf(t), screen, screens, title: 'Allarme', rows: alarmRows(view, powers, gateTs, t), ...(again === null ? {} : { again }), ...(outcome ? { outcome } : {}) };
+    return { v: 1, at: timeOf(t), screen, screens, title: 'Allarme', rows: alarmRows(view, powers, gateTs, t), ...(again === null ? {} : { again }), ...(view.connection === 'connecting' ? { waiting: true } : {}), ...(outcome ? { outcome } : {}) };
   }
   const rows = async (): Promise<ScreenRow[]> =>
     screen === 'lights' ? lightRows(await homeAnswer(deps, deps.lights!.rooms(), HUE_SILENT)) : shutterRows(await homeAnswer(deps, deps.shutters!.list(t), tahomaSilent), t);
