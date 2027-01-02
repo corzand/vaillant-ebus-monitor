@@ -19,6 +19,7 @@ import { cyclesAnswer } from './cycles.ts';
 import { chargingAnswer, energyAnswer, type EnergyDeps } from './energy.ts';
 import { overviewAnswer, type OverviewAnswer } from './overview.ts';
 import { isWatchCommand, orLate, runWatchCommand } from './watch-commands.ts';
+import { alarmRows, areaOutcome, askAgainSec, gateOutcome, type AlarmCommand } from './watch-alarm.ts';
 import { lightRows, parseScreenCommand, screenOf, shutterRows, WATCH_SCREENS, type ScreenAnswer, type ScreenCommand, type ScreenRow, type WatchScreen } from './watch-screens.ts';
 import { timeOf, watchAnswer, type CommandOutcome, type WatchAnswer } from './watch.ts';
 import { DHW_DEVICE, plugRows, RADIATOR_DEVICE, RECIRC_DEVICE, type PlugReader } from '../tuya/reader.ts';
@@ -95,6 +96,8 @@ export interface WebDeps {
   alarm?: HomeAlarm;
   /** Its areas may be set and unset (PYRONIX_AREAS_CONTROL=on), its gate opened (PYRONIX_GATE_OUTPUT); unset = it is only shown. */
   alarmControl?: AlarmControl;
+  /** The watch's own token opens the alarm's screen and commands too (PYRONIX_WATCH=on). */
+  alarmOnWatch?: boolean;
   /** Only for the fake alarm of `npm run dev`. */
   alarmWithoutLogin?: boolean;
 }
@@ -165,17 +168,25 @@ export function createWebServer(deps: WebDeps): Server {
     // 24 hours, offers, latest events.
     'GET /api/overview': () => overview(deps),
     // The same, in a few lines ready for the watch, and the watch's few commands (watch-commands.ts); with
-    // ?screen=, the lights or the shutters and theirs (watch-screens.ts). The watch's token opens these two
-    // routes and nothing else.
-    [WATCH_ROUTE]: (_req, url) => watchScreen(deps, screenOf(url.searchParams.get('screen'))),
+    // ?screen=, the lights, the shutters or the alarm and theirs (watch-screens.ts). The watch's token opens these
+    // two routes and nothing else. ?auto=1: the screen asks by itself, nobody has pressed.
+    [WATCH_ROUTE]: async (req, url) => {
+      const mine = await watchDeps(req, deps);
+      const screen = screenOf(url.searchParams.get('screen'));
+      if (screen === 'alarm' && !url.searchParams.has('auto')) mine.alarm?.connect();
+      return watchScreen(mine, screen);
+    },
     [WATCH_COMMAND]: async (req) => {
       const { command } = ((await readCommand(req)) ?? {}) as { command?: unknown };
       const screen = parseScreenCommand(command);
-      if (screen) return watchScreen(deps, screen.screen, await runScreenCommand(deps, screen));
+      if (screen) {
+        const mine = await watchDeps(req, deps);
+        return watchScreen(mine, screen.screen, screen.screen === 'alarm' ? await runAlarmCommand(mine, screen.command) : await runScreenCommand(mine, screen));
+      }
       if (!isWatchCommand(command)) throw new HttpError(400, 'Comando sconosciuto');
       const work = runWatchCommand(command, { recirc: deps.recircControl, radiator: deps.radiatorControl, away: deps.away }, nowSec(), deps.log);
       if (!work) throw new HttpError(404, 'Comando non disponibile');
-      return watch(deps, { command, result: await orLate(work, WATCH_WAIT_MS) });
+      return watch(await watchDeps(req, deps), { command, result: await orLate(work, WATCH_WAIT_MS) });
     },
     'GET /api/series': (_req, url) => series(deps, processKeys, url),
     // Totals of the dashboard period: counter, yield, estimated COP, compressor, cycles, flow, weather.
@@ -497,13 +508,30 @@ function sameSecret(given: string, expected: string): boolean {
 }
 
 /** The watch's screens of this home: only what may be commanded, the rest would take room for nothing. */
-const watchScreens = ({ lights, shutters }: WebDeps): WatchScreen[] => WATCH_SCREENS.filter((s) => s === 'home' || (s === 'lights' ? lights : shutters)?.control);
+const watchScreens = ({ lights, shutters, alarm, alarmControl }: WebDeps): WatchScreen[] =>
+  WATCH_SCREENS.filter((s) => (s === 'home' ? true : s === 'alarm' ? alarm && alarmControl : (s === 'lights' ? lights : shutters)?.control));
+
+/**
+ * What the watch's routes may use: the alarm only with PYRONIX_WATCH=on, and for a token, the watch's or the
+ * dashboard's. Everybody else has a home without an alarm, on the home network too; so has another site's page.
+ */
+async function watchDeps(req: IncomingMessage, deps: WebDeps): Promise<WebDeps> {
+  const { alarm, alarmControl, ...rest } = deps;
+  const may = deps.alarmOnWatch === true && req.headers['sec-fetch-site'] !== 'cross-site' && ((await alarmAllowed(req, deps)) || (await accessAllowed(req, deps.watchAccess)));
+  return may ? deps : rest;
+}
 
 /** One screen of the watch. A box that does not answer is a line on its own screen, not an error of the home. */
 async function watchScreen(deps: WebDeps, screen: WatchScreen, outcome?: ScreenAnswer['outcome']): Promise<WatchAnswer | ScreenAnswer> {
   const screens = watchScreens(deps);
   if (screen === 'home' || !screens.includes(screen)) return watch(deps);
   const t = nowSec();
+  if (screen === 'alarm') {
+    const view = deps.alarm!.look();
+    const { powers, gateTs } = deps.alarmControl!;
+    const again = askAgainSec(view);
+    return { v: 1, at: timeOf(t), screen, screens, title: 'Allarme', rows: alarmRows(view, powers, gateTs, t), ...(again === null ? {} : { again }), ...(outcome ? { outcome } : {}) };
+  }
   const rows = async (): Promise<ScreenRow[]> =>
     screen === 'lights' ? lightRows(await homeAnswer(deps, deps.lights!.rooms(), HUE_SILENT)) : shutterRows(await homeAnswer(deps, deps.shutters!.list(t), tahomaSilent), t);
   const silent = (err: unknown): ScreenRow[] => {
@@ -514,7 +542,7 @@ async function watchScreen(deps: WebDeps, screen: WatchScreen, outcome?: ScreenA
 }
 
 /** A person's command from the watch to a light, a room or a shutter: the dashboard's, through the same controllers. */
-async function runScreenCommand(deps: WebDeps, { screen, command }: ScreenCommand): Promise<NonNullable<ScreenAnswer['outcome']>> {
+async function runScreenCommand(deps: WebDeps, { screen, command }: Exclude<ScreenCommand, { screen: 'alarm' }>): Promise<NonNullable<ScreenAnswer['outcome']>> {
   const { lights, shutters } = deps;
   if (!(screen === 'lights' ? lights : shutters)?.control) throw new HttpError(404, 'Comando non disponibile');
   const no = (message: string) => ({ done: false, message });
@@ -528,6 +556,14 @@ async function runScreenCommand(deps: WebDeps, { screen, command }: ScreenComman
     if (err instanceof HttpError) return no(err.message);
     throw err;
   }
+}
+
+/** The same for the gate or an area. Without a connection nothing goes out, now or later: it connects, and the person presses again. */
+async function runAlarmCommand({ alarm, alarmControl }: WebDeps, command: AlarmCommand): Promise<NonNullable<ScreenAnswer['outcome']>> {
+  if (!alarm || !alarmControl || ('gate' in command ? alarmControl.powers.gate === null : !alarmControl.powers.areas)) throw new HttpError(404, 'Comando non disponibile');
+  const result = 'gate' in command ? alarmControl.pressGate(command.gate, 'watch') : await orLate(alarmControl.run(command.areas, 'watch'), WATCH_WAIT_MS);
+  if (result === 'notConnected') alarm.connect();
+  return 'gate' in command ? gateOutcome(result as GateOutcome) : areaOutcome(result as Parameters<typeof areaOutcome>[0], command.areas);
 }
 
 function watch(deps: WebDeps, outcome?: CommandOutcome): WatchAnswer {

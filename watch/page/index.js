@@ -5,6 +5,7 @@ import { resetPageBrightTime, setPageBrightTime } from '@zos/display'
 import { GESTURE_LEFT, GESTURE_RIGHT, offGesture, onGesture } from '@zos/interaction'
 import { scrollTo } from '@zos/page'
 import { localStorage } from '@zos/storage'
+import { clearTimeout, setTimeout } from '@zos/timer'
 import * as ui from '@zos/ui'
 import { COLORS, layout } from '../shared/layout'
 import { hangUp, request } from '../shared/request'
@@ -13,7 +14,9 @@ import { hangUp, request } from '../shared/request'
 const CONFIRM_AFTER_MS = 700
 const HOME = 'home'
 /** Until the first answer of a screen brings its own. */
-const TITLES = { lights: 'Luci', shutters: 'Persiane' }
+const TITLES = { lights: 'Luci', shutters: 'Persiane', alarm: 'Allarme' }
+/** A screen that asks by itself stops this long after the last touch: nobody may be looking. */
+const LOOKING_MS = 90000
 /** The service that shows home's questions with the app closed, and what the watch asks the user for it. */
 const NOTICES = 'app-service/notices'
 const PERMISSIONS = ['device:os.bg_service', 'device:os.notification']
@@ -77,8 +80,9 @@ Page({
 
   onInit() {
     // `homes`: the last answer for each screen; `turn`: which request is the latest, and was for a
-    // screen; `pending`: the quick commands on their way, by screen.
-    Object.assign(this.state, { widgets: [], screen: HOME, screens: [HOME], homes: {}, turn: 0, shown: {}, pending: {}, message: '', tone: 'warn', asking: null, askedAt: 0, sending: null, reading: {}, gone: false })
+    // screen; `pending`: the quick commands on their way, by screen; `again`: the timer of a screen that asks by
+    // itself, and `touchedAt`: the last sign of a person.
+    Object.assign(this.state, { again: null, touchedAt: Date.now(), widgets: [], screen: HOME, screens: [HOME], homes: {}, turn: 0, shown: {}, pending: {}, message: '', tone: 'warn', asking: null, askedAt: 0, sending: null, reading: {}, gone: false })
   },
 
   build() {
@@ -104,6 +108,7 @@ Page({
   },
 
   press({ press, button }) {
+    this.state.touchedAt = Date.now()
     if (this.state.sending) return
     if (press === 'command' && button.quick) this.quick(button)
     else if (press === 'confirm' || press === 'cancel') {
@@ -119,12 +124,14 @@ Page({
   /** To the next screen or the one before; from the first one, the watch's own way out. */
   swipe(gesture) {
     const { screens, screen, sending, asking } = this.state
+    this.state.touchedAt = Date.now()
     if (gesture !== GESTURE_LEFT && gesture !== GESTURE_RIGHT) return false
     if (sending || asking) return true
     const at = screens.indexOf(screen) + (gesture === GESTURE_LEFT ? 1 : -1)
     if (at < 0) return false
     if (at < screens.length) {
       Object.assign(this.state, { screen: screens[at], message: '' })
+      this.lookAgain()
       scrollTo({ y: 0 })
       // What was read before stays in sight meanwhile.
       this.refresh()
@@ -188,6 +195,29 @@ Page({
     if (!this.state.gone && !answer.error && wanted.read() && !noticesRun()) this.startNotices()
   },
 
+  /** The next look of a screen that changes by itself, like the alarm. Only the latest answer decides it. */
+  lookAgain(seconds) {
+    const { state } = this
+    if (state.again) clearTimeout(state.again)
+    state.again = seconds ? setTimeout(() => this.look(), seconds * 1000) : null
+  },
+
+  /** Asks without touching the screen: it is painted again only if something changed, never under a finger. */
+  async look() {
+    const { state } = this
+    const { screen } = state
+    if (state.gone) return
+    if (Date.now() - state.touchedAt > LOOKING_MS) return this.say('Non più in diretta: premi Aggiorna', 'warn')
+    // A command brings the screen after it.
+    if (state.sending || state.reading[screen] || state.pending[screen]?.length > 0) return this.lookAgain(1)
+    const turn = ++state.turn
+    const answer = await this.askPhone({ method: 'home.read', params: { screen, auto: true } }, true)
+    if (state.gone || state.screen !== screen) return
+    const same = !answer.error && JSON.stringify(answer) === JSON.stringify(state.homes[screen])
+    if (same) this.lookAgain(answer.again)
+    else this.show(screen, turn, answer)
+  },
+
   /** Sent once: without an answer it is the user who looks and decides. */
   async command(button) {
     const { screen } = this.state
@@ -209,9 +239,19 @@ Page({
     pending.push(button.command)
     this.state.message = ''
     this.render()
+    const arrived = () => {
+      if (pending.includes(button.command)) pending.splice(pending.indexOf(button.command), 1)
+    }
+    // The gate's button stops it too: the second press must not wait for the answer to the first.
+    if (button.holdMs) {
+      setTimeout(() => {
+        arrived()
+        if (!this.state.gone) this.render()
+      }, button.holdMs)
+    }
     const turn = ++this.state.turn
     const answer = await this.askPhone({ method: 'home.command', params: { command: button.command } }, false)
-    pending.splice(pending.indexOf(button.command), 1)
+    arrived()
     this.show(screen, turn, answer)
     // Only what went wrong has words, at the top.
     if (!this.state.gone && this.state.message) scrollTo({ y: 0 })
@@ -241,12 +281,15 @@ Page({
     if (state.screen === screen) {
       const words = answer.error ?? answer.outcome?.message
       if (words) Object.assign(state, { message: words, tone: answer.outcome?.done ? 'on' : 'warn' })
+      this.lookAgain(answer.again)
     }
-    this.render()
+    // A question stays as it was asked, with its buttons under the finger.
+    if (!state.asking) this.render()
   },
 
   onDestroy() {
     this.state.gone = true
+    this.lookAgain()
     hangUp()
     offGesture()
     resetPageBrightTime()

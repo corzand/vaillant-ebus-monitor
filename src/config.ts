@@ -135,6 +135,11 @@ export interface Config {
    */
   alarmGateOutput: number | null;
   /**
+   * PYRONIX_WATCH=on: what the dashboard may command of the alarm, the watch may too (src/web/watch-alarm.ts). Whoever
+   * has the watch's token can then unset the alarm and open the gate.
+   */
+  alarmOnWatch: boolean;
+  /**
    * Electric-car charging recognised in the house consumption (src/solaredge/charging.ts): the
    * cars (EV_CARS) and, for a winter without heat-pump readings, its heating bands (EV_BANDS_*).
    * Unset = not recognised.
@@ -214,6 +219,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pyronix: pyronixConfig(env),
     alarmAreasControl: alarmAreasControl(env),
     alarmGateOutput: alarmGateOutput(env),
+    alarmOnWatch: alarmOnWatch(env),
     charging: chargingConfig(env),
     tariff: tariffConfig(env),
     resident: residentConfig(env),
@@ -463,6 +469,12 @@ function shuttersControl(env: NodeJS.ProcessEnv): boolean {
 function alarmAreasControl(env: NodeJS.ProcessEnv): boolean {
   if (env['PYRONIX_AREAS_CONTROL'] !== 'on') return false;
   if (!env['PYRONIX_SYSTEM_ID']) throw new Error('PYRONIX_AREAS_CONTROL=on needs PYRONIX_SYSTEM_ID, PYRONIX_APP_PASSWORD and PYRONIX_USER_CODE');
+  return true;
+}
+
+function alarmOnWatch(env: NodeJS.ProcessEnv): boolean {
+  if (env['PYRONIX_WATCH'] !== 'on') return false;
+  if (!alarmAreasControl(env) && alarmGateOutput(env) === null) throw new Error('PYRONIX_WATCH=on needs PYRONIX_AREAS_CONTROL or PYRONIX_GATE_OUTPUT: the watch shows only what it can command');
   return true;
 }
 

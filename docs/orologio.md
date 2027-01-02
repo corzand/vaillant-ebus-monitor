@@ -1,6 +1,6 @@
 # App per l'orologio (Zepp OS)
 
-Una mini app per gli Amazfit con Zepp OS 4 o successivo, provata in compilazione per schermo tondo (466 px) e quadrato (390 px). Mostra pompa di calore, fotovoltaico, bollitore, tubo dell'acqua calda, bagno, temperatura esterna e gli eventuali avvisi. Dà **pochi comandi**: acqua calda adesso, 30 minuti di termosifone in bagno, e dire che si esce o si è tornati. Con lo swipe laterale si passa a **luci** e **persiane**, se la dashboard le può comandare.
+Una mini app per gli Amazfit con Zepp OS 4 o successivo, provata in compilazione per schermo tondo (466 px) e quadrato (390 px). Mostra pompa di calore, fotovoltaico, bollitore, tubo dell'acqua calda, bagno, temperatura esterna e gli eventuali avvisi. Dà **pochi comandi**: acqua calda adesso, 30 minuti di termosifone in bagno, e dire che si esce o si è tornati. Con lo swipe laterale si passa a **luci**, **persiane** e **allarme con il cancello**, se la dashboard li può comandare.
 
 ## Come funziona
 
@@ -15,7 +15,7 @@ orologio ──Bluetooth──▶ app Zepp sul telefono ──https──▶ Clo
 
 ## Comandi
 
-Un pulsante manda `POST /api/watch` con `{"command":"…"}`. I comandi sono solo quelli elencati in [`src/web/watch-commands.ts`](../src/web/watch-commands.ts), più quelli di luci e persiane descritti sotto, e decide sempre il Pi, che risponde con l'esito e con le righe aggiornate.
+Un pulsante manda `POST /api/watch` con `{"command":"…"}`. I comandi sono solo quelli elencati in [`src/web/watch-commands.ts`](../src/web/watch-commands.ts), più quelli di luci, persiane e allarme descritti sotto, e decide sempre il Pi, che risponde con l'esito e con le righe aggiornate.
 
 | Pulsante | Che cosa fa | Conferma |
 |---|---|---|
@@ -51,6 +51,15 @@ Un pulsante che non si può usare resta al suo posto, grigio, con il motivo sott
 
 Questi comandi partono con un tocco, senza conferma, e la schermata resta dov'è: si può premere «Ferma» subito dopo «Chiudi». Le persiane RTS non dicono dove sono, quindi si legge solo l'ultimo comando dato dall'app.
 
+**Allarme e cancello** ([`src/web/watch-alarm.ts`](../src/web/watch-alarm.ts)) sono l'ultima scheda. Compare solo con `PYRONIX_WATCH=on`, e comanda solo ciò che può comandare la dashboard (`PYRONIX_AREAS_CONTROL`, `PYRONIX_GATE_OUTPUT`), con gli stessi controlli ([`src/control/alarm.ts`](../src/control/alarm.ts)):
+
+- **arrivare alla scheda collega la centrale**, e serve una ventina di secondi. Finché è collegata l'app Pyronix sul telefono resta fuori: per questo la scheda è l'ultima, e dalle altre la centrale non viene mai chiamata;
+- **«Aziona»** è il pulsante del cancello. Parte con un tocco, senza conferma, e come sul telecomando la seconda pressione lo ferma: per un secondo il pulsante non risponde, contro i doppi tocchi, poi è di nuovo pronto anche se la risposta alla prima non è arrivata. Resta sempre nello stesso punto dello schermo;
+- **aree**: «Inserisci» e «Disinserisci», una alla volta e con una domanda. Se qualcosa è aperto la riga dice che cosa, e il pulsante diventa «Inserisci lo stesso», che lo esclude dall'allarme. Disinserire non chiede il codice;
+- la scheda si aggiorna da sola ogni 4 secondi, così si vede quando un'area passa da «inserimento in corso» a «inserita». Smette dopo un minuto e mezzo senza tocchi, e poco dopo la centrale si scollega;
+- quando non è in diretta non mostra lo stato delle aree: un dato vecchio passerebbe per quello di adesso. Se l'app Pyronix occupa la centrale lo dice, e riprova solo quando premi «Aggiorna»;
+- un comando dato a centrale scollegata non parte, nemmeno dopo: l'app si ricollega e chiede di ripremere.
+
 **Siete in casa?** ([`src/control/presence-question.ts`](../src/control/presence-question.ts)): con `PRESENCE_QUESTION=on`, se il termosifone sta scaldando e nessuno entra in bagno da un'ora, l'orologio lo chiede con una notifica, anche ad app chiusa. La stessa domanda è in cima a «Casa». Le risposte sono due:
 
 - «Siamo in casa» vale come presenza: il bagno resta caldo anche se nessuno ci entra;
@@ -62,7 +71,7 @@ Le notifiche si accendono dall'orologio, con «Attiva notifiche» in fondo a «C
 
 ## Accesso
 
-L'orologio ha un'applicazione Cloudflare Access tutta sua, sul percorso `/api/watch` della dashboard, e un token di servizio che vale solo lì. Il limite c'è due volte: in Cloudflare, per il percorso, e nell'app sul Pi, che con quel token risponde solo a `GET` e `POST /api/watch`. Chi avesse il token potrebbe quindi leggere quelle righe, compreso se siete fuori casa, e dare i comandi qui sopra, **anche aprire le persiane**, nient'altro. Trattalo come una chiave di casa: se è finito dove non doveva, creane uno nuovo e revoca il vecchio.
+L'orologio ha un'applicazione Cloudflare Access tutta sua, sul percorso `/api/watch` della dashboard, e un token di servizio che vale solo lì. Il limite c'è due volte: in Cloudflare, per il percorso, e nell'app sul Pi, che con quel token risponde solo a `GET` e `POST /api/watch`. Chi avesse il token potrebbe quindi leggere quelle righe, compreso se siete fuori casa, e dare i comandi qui sopra, **anche aprire le persiane e, con `PYRONIX_WATCH=on`, disinserire l'allarme e aprire il cancello**, nient'altro. Trattalo come una chiave di casa: se è finito dove non doveva, creane uno nuovo e revoca il vecchio, e fallo prima di accendere `PYRONIX_WATCH`. Anche l'orologio lo diventa: attiva il blocco con il PIN quando non è al polso.
 
 1. In Zero Trust crea un token di servizio, per esempio `orologio`.
 2. Crea un'applicazione self-hosted con dominio `pdc.example.org` e percorso `api/watch`, con una sola policy di tipo Service Auth che include quel token.
@@ -95,6 +104,6 @@ Se cambia il codice in `watch/`, ripeti `npm run preview` e la scansione. Se cam
 
 ## Prove
 
-- `npm test` controlla i messaggi con il telefono, le righe, l'accesso, i limiti dei comandi, il codice di collegamento e l'impaginazione (niente tagliato dal bordo tondo).
+- `npm test` controlla i messaggi con il telefono, le righe, l'accesso, i limiti dei comandi, la scheda dell'allarme con una centrale finta, il codice di collegamento e l'impaginazione (niente tagliato dal bordo tondo).
 - `npm run build`, in `watch/`, compila il pacchetto in `dist/`. **Non basta a dire che `preview` funziona:** `build` riscrive le classi JavaScript, `preview` no.
 - La libreria `@zeppos/zml` è ferma alla 0.0.43, e serve solo in `watch/app-side/`, che gira nel telefono. Non importarla nelle parti che girano sull'orologio: un test lo controlla. Il compilatore di Zepp per l'orologio (`qjsc` 1.0.2) rifiuta anche, in `preview`, le classi con un campo chiamato `set` o `get`.
