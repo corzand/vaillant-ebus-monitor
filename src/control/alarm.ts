@@ -1,9 +1,10 @@
+import type { UnixSeconds } from '../analytics/types.ts';
 import type { Logger } from '../log.ts';
 import type { HomeAlarm } from '../pyronix/alarm.ts';
 import type { AlarmArea, AreaState, PanelView } from '../pyronix/documents.ts';
 
 /**
- * The alarm's areas, set and unset from the dashboard (PYRONIX_AREAS_CONTROL=on), one or several together, and the
+ * The alarm's areas, set and unset from the dashboard and the watch (PYRONIX_AREAS_CONTROL=on), one or several together, and the
  * gate's button, which is an output of the panel (PYRONIX_GATE_OUTPUT). Only when a person asks: nothing here runs
  * by itself, and a command is never sent twice. This is the only code that makes commands for the panel, and only
  * those of `areasPayload` and `gatePayload`.
@@ -89,6 +90,9 @@ export interface AlarmPowers {
 /** What became of a press of the gate's button. The panel does not say whether anything moved. */
 export type GateOutcome = 'sent' | 'notConnected' | 'notAGate' | 'tooSoon';
 
+/** Where the person was, for the log. */
+export type CommandSource = 'dashboard' | 'watch';
+
 export class AlarmControl {
   private readonly alarm: HomeAlarm;
   private readonly log: Logger;
@@ -96,6 +100,10 @@ export class AlarmControl {
   readonly powers: AlarmPowers;
   private busy = false;
   private gateMs = -Infinity;
+  /** When the gate's button was last pressed from here; null = not since the app started. */
+  get gateTs(): UnixSeconds | null {
+    return Number.isFinite(this.gateMs) ? Math.floor(this.gateMs / 1000) : null;
+  }
 
   constructor(alarm: HomeAlarm, powers: AlarmPowers, log: Logger, confirmSec = CONFIRM_SEC) {
     this.alarm = alarm;
@@ -105,19 +113,19 @@ export class AlarmControl {
   }
 
   /** Sends a person's command to the panel, which must be connected: that person is looking at it as it is now. */
-  async run(command: AreasCommand): Promise<AreasOutcome | AreasRefusal> {
+  async run(command: AreasCommand, from: CommandSource = 'dashboard'): Promise<AreasOutcome | AreasRefusal> {
     if (!this.powers.areas) throw new Error('area commands are off');
     if (this.busy) return 'busy';
     this.busy = true;
     const result = await this.areas(command).finally(() => (this.busy = false));
-    this.log(result === 'done' || result === 'already' ? 'info' : 'warn', 'alarm command', { ...command, result });
+    this.log(result === 'done' || result === 'already' ? 'info' : 'warn', 'alarm command', { ...command, from, result });
     return result;
   }
 
   /** Presses the gate's button for a person who is looking at the alarm as it is now. Waits for no other command. */
-  pressGate(output: number): GateOutcome {
+  pressGate(output: number, from: CommandSource = 'dashboard'): GateOutcome {
     const result = this.gate(output);
-    this.log(result === 'sent' ? 'info' : 'warn', 'gate command', { output, result });
+    this.log(result === 'sent' ? 'info' : 'warn', 'gate command', { output, from, result });
     return result;
   }
 

@@ -3,15 +3,17 @@ import type { UnixSeconds } from '../analytics/types.ts';
 import { parseLightCommand, type LightCommand } from '../control/lights.ts';
 import { parseShutterCommand, type ShutterCommand, type ShutterView } from '../control/shutters.ts';
 import type { Light, Room } from '../hue/lights.ts';
+import { parseAlarmCommand, type AlarmCommand } from './watch-alarm.ts';
 
 /**
- * The watch's other screens, next to the home's (watch.ts): the lights and the shutters. Like there, the
- * watch only paints them. Their commands are the dashboard's, within the same controllers: on, off and
- * brightness of a room or a light; open, stop and close of one shutter. No scenes: too many for a wrist.
+ * The watch's other screens, next to the home's (watch.ts): the lights, the shutters, and the alarm with the gate
+ * (watch-alarm.ts). Like there, the watch only paints them. Their commands are the dashboard's, within the same
+ * controllers: on, off and brightness of a room or a light; open, stop and close of one shutter. No scenes: too
+ * many for a wrist.
  */
 
-/** In the order of the swipes. */
-export const WATCH_SCREENS = ['home', 'lights', 'shutters'] as const;
+/** In the order of the swipes. The alarm is the last: coming to it connects to the panel, and nobody passes through. */
+export const WATCH_SCREENS = ['home', 'lights', 'shutters', 'alarm'] as const;
 export type WatchScreen = (typeof WATCH_SCREENS)[number];
 /** What GET answers with, when asked for a screen by name; the home for a name it does not know. */
 export const screenOf = (name: string | null): WatchScreen => WATCH_SCREENS.find((s) => s === name) ?? 'home';
@@ -23,16 +25,31 @@ export interface QuickButton {
   label: string;
   tone: 'go' | 'stop' | 'plain';
   quick: true;
+  /** It can be pressed again after this long, without waiting for the answer. */
+  holdMs?: number;
   /** Why it has no effect now: it stays in its place, grey. */
   off?: string;
 }
+
+/** Asks on the screen first, with the word that confirms, and shows `busy` until the answer. */
+export interface AskButton {
+  command: string;
+  label: string;
+  tone: 'go' | 'stop' | 'plain';
+  quick?: false;
+  confirm: string;
+  yes: string;
+  busy: string;
+  off?: string;
+}
+export type ScreenButton = QuickButton | AskButton;
 
 export interface ScreenRow {
   title: string;
   detail: string;
   tone: 'on' | 'off' | 'warn' | 'bad';
   /** Side by side, at most three. */
-  buttons?: QuickButton[];
+  buttons?: ScreenButton[];
 }
 
 /** As the home's answer (WatchAnswer), for a screen. */
@@ -44,17 +61,22 @@ export interface ScreenAnswer {
   /** At the top, with `at`. */
   title: string;
   rows: ScreenRow[];
+  /** In how many seconds to ask again, by itself and only while somebody is looking; absent: when the user asks. */
+  again?: number;
   /** After a command; the message is empty when all went well, for the row says it. */
   outcome?: { done: boolean; message: string };
 }
 
-export type ScreenCommand = { screen: 'lights'; command: LightCommand } | { screen: 'shutters'; command: ShutterCommand };
+export type ScreenCommand = { screen: 'lights'; command: LightCommand } | { screen: 'shutters'; command: ShutterCommand } | { screen: 'alarm'; command: AlarmCommand };
 
 /**
- * "room:<id>:on", "light:<id>:off", "light:<id>:60", "shutter:<id>:close": a command as the watch sends it
- * back; null for anything else. What each may be told is up to the dashboard's own readers.
+ * "room:<id>:on", "light:<id>:off", "light:<id>:60", "shutter:<id>:close", and those of `parseAlarmCommand`: a
+ * command as the watch sends it back; null for anything else. What each may be told is up to the dashboard's own
+ * readers.
  */
 export function parseScreenCommand(text: unknown): ScreenCommand | null {
+  const alarm = typeof text === 'string' ? parseAlarmCommand(text) : null;
+  if (alarm) return { screen: 'alarm', command: alarm };
   const m = typeof text === 'string' ? /^(room|light|shutter):([\w-]{1,64}):([a-z]+|\d{1,3})$/.exec(text) : null;
   if (!m) return null;
   const [, kind, id, what] = m as unknown as [string, 'room' | 'light' | 'shutter', string, string];

@@ -48,6 +48,12 @@ describe('watch answer', () => {
     assert.deepEqual(answer, { at: '15:07', rows: body.rows, notice, checkSec: 60 });
   });
 
+  it('takes when a screen asks again by itself, and asks without passing for a person', () => {
+    assert.deepEqual(answerOf({ status: 200, body: { ...body, again: 4 } }), { at: '15:07', rows: body.rows, again: 4 });
+    const link = parseLink(`https://pdc.example.org 0123abc.access ${'s'.repeat(24)}`)!;
+    assert.deepEqual([requestOf(link, undefined, 'alarm').url, requestOf(link, undefined, 'alarm', true).url], ['https://pdc.example.org/api/watch?screen=alarm', 'https://pdc.example.org/api/watch?screen=alarm&auto=1']);
+  });
+
   it('takes the rows, parsed or as text', () => {
     const expected = { at: '15:07', rows: body.rows };
     assert.deepEqual(answerOf({ status: 200, body }), expected);

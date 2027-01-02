@@ -29,22 +29,23 @@ export function parseLink(text) {
  * @param {Link} link
  * @param {string} [command]
  * @param {string} [screen]
+ * @param {boolean} [auto] The screen asks by itself: nobody has pressed.
  */
-export function requestOf(link, command, screen) {
+export function requestOf(link, command, screen, auto) {
   const headers = { 'CF-Access-Client-Id': link.id, 'CF-Access-Client-Secret': link.secret }
-  if (!command) return { url: screen ? `${link.url}?screen=${encodeURIComponent(screen)}` : link.url, method: 'GET', headers }
+  if (!command) return { url: screen ? `${link.url}?screen=${encodeURIComponent(screen)}${auto ? '&auto=1' : ''}` : link.url, method: 'GET', headers }
   return { url: link.url, method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ command }) }
 }
 
 /**
  * A command on offer, described in src/web/watch.ts: `confirm` is asked first, `off` says why not now; with
- * `quick` the screen stays as it is while the command goes.
- * @typedef {{ command: string, label: string, tone: string, confirm?: string, yes?: string, busy?: string, quick?: boolean, off?: string }} Button
+ * `quick` the screen stays as it is while the command goes, and after `holdMs` it can be pressed again.
+ * @typedef {{ command: string, label: string, tone: string, confirm?: string, yes?: string, busy?: string, quick?: boolean, holdMs?: number, off?: string }} Button
  */
 /** Either a label and its value, or a title with its buttons side by side. @typedef {{ label?: string, value?: string, title?: string, detail?: string, tone: string, button?: Button, buttons?: Button[] }} Row */
 /** @typedef {{ done: boolean, message: string }} Outcome How a command went. */
 /** @typedef {import('./notices.js').Notice} Notice */
-/** `checkSec`: when to look again for a `notice`; absent when this home never asks. @typedef {{ at: string, rows: Row[], title?: string, screen?: string, screens?: string[], button?: Button, outcome?: Outcome, notice?: Notice, checkSec?: number, error?: undefined } | { error: string }} Answer */
+/** `checkSec`: when to look again for a `notice`; absent when this home never asks. `again`: in how many seconds the screen asks by itself. @typedef {{ at: string, rows: Row[], title?: string, screen?: string, screens?: string[], button?: Button, outcome?: Outcome, notice?: Notice, checkSec?: number, again?: number, error?: undefined } | { error: string }} Answer */
 
 /**
  * What the watch gets of the server's response: its rows, or one line that says what to do.
@@ -65,7 +66,7 @@ export function answerOf(res) {
       return { error: 'Accesso rifiutato: controlla il codice sul telefono' }
     }
   }
-  const data = /** @type {{ v?: unknown, at?: unknown, rows?: unknown, title?: string, screen?: string, screens?: string[], button?: Button, outcome?: Outcome, notice?: Notice, checkSec?: number } | null | undefined} */ (body)
+  const data = /** @type {{ v?: unknown, at?: unknown, rows?: unknown, title?: string, screen?: string, screens?: string[], button?: Button, outcome?: Outcome, notice?: Notice, checkSec?: number, again?: number } | null | undefined} */ (body)
   if (!data || !Array.isArray(data.rows)) return { error: 'Risposta non valida' }
   if (data.v !== 1) return { error: "Aggiorna l'app dell'orologio" }
   /** @type {Answer} */
@@ -77,5 +78,6 @@ export function answerOf(res) {
   if (data.outcome) answer.outcome = data.outcome
   if (data.notice) answer.notice = data.notice
   if (data.checkSec !== undefined) answer.checkSec = data.checkSec
+  if (data.again !== undefined) answer.again = data.again
   return answer
 }

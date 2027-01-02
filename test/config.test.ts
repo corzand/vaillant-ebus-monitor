@@ -212,6 +212,12 @@ describe('pyronix', () => {
     assert.throws(() => loadConfig({ PYRONIX_GATE_OUTPUT: '0' }), /needs PYRONIX_SYSTEM_ID/);
   });
 
+  it('gives the watch the alarm only when told, and only what the dashboard may command', () => {
+    assert.equal(loadConfig({ ...env, PYRONIX_AREAS_CONTROL: 'on', PYRONIX_GATE_OUTPUT: '0' }).alarmOnWatch, false);
+    assert.equal(loadConfig({ ...env, PYRONIX_GATE_OUTPUT: '0', PYRONIX_WATCH: 'on' }).alarmOnWatch, true);
+    assert.throws(() => loadConfig({ ...env, PYRONIX_WATCH: 'on' }), /needs PYRONIX_AREAS_CONTROL or PYRONIX_GATE_OUTPUT/);
+  });
+
   it('sends the credentials to PyronixCloud only, and never writes them in an error', () => {
     assert.equal(loadConfig({ ...env, ACCESS_AUD: '', PYRONIX_URL: 'ws://127.0.0.1:8093' }).pyronix!.url, 'ws://127.0.0.1:8093');
     assert.throws(() => loadConfig({ ...env, PYRONIX_URL: 'ws://127.0.0.1:8093.example.org' }), /only for a fake cloud/);
